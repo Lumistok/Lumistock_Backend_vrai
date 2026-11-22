@@ -650,34 +650,43 @@ def get_meilleurs_produits_total(livreur_id=None):
     return sorted(stats.values(), key=lambda x: x["montant_total"], reverse=True)[:5]
 
 
+SANS_CATEGORIE = "sans-categorie"
+
+
+def ranger_par_categorie(produits, lire_categorie):
+    """Regroupe des articles (déjà préparés pour l'affichage) par catégorie.
+
+    Un article sans catégorie, ou dont la catégorie a été supprimée, va dans un
+    groupe « Sans catégorie » placé en dernier : auparavant il était ignoré, donc
+    invisible dans la vente, la caisse et l'approvisionnement des gérants.
+    """
+    groupes = {}
+    for produit in produits:
+        cle = produit.get("categorie_id") or SANS_CATEGORIE
+        if cle not in groupes:
+            categorie = lire_categorie(cle) if cle != SANS_CATEGORIE else None
+            if categorie:
+                categorie["_id"] = str(categorie["_id"])
+            else:
+                cle = SANS_CATEGORIE
+                categorie = groupes.get(cle) or {"_id": SANS_CATEGORIE, "nom": "Sans catégorie", "description": ""}
+            categorie.setdefault("produits", [])
+            groupes[cle] = categorie
+        groupes[cle]["produits"].append(produit)
+    # « Sans catégorie » en dernier
+    return sorted(groupes.values(), key=lambda g: g["_id"] == SANS_CATEGORIE)
+
+
 # Retourne tous les produits d'un magasin, regroupés par catégorie
 def get_stock_par_categorie_total(data):
     produits = ProduitModel.get_all_by_magasin(data["magasin_id"])  # Ce sont directement des produits
-    produits_par_categorie = {}
-
     for produit in produits:
         produit["_id"] = str(produit["_id"])
         produit["categorie_id"] = str(produit["categorie_id"]) if produit.get("categorie_id") else None
         produit["quantite_magasin"] = produit["quantite"]  # Renomme pour clarté
         produit['image'] = f"{request.host_url}uploads/images/{produit['image']}" if produit.get("image") else None
-
-        #  Suppression des mouvements de stock
-        if "mouvements_stock" in produit:
-            del produit["mouvements_stock"]
-
-        categorie_id = produit["categorie_id"]
-        if categorie_id not in produits_par_categorie:
-            categorie = CategorieModel.get_categorie_by_id(categorie_id)
-            if not categorie:
-                continue
-            categorie["_id"] = str(categorie["_id"])
-            categorie["produits"] = []
-
-            produits_par_categorie[categorie_id] = categorie
-
-        produits_par_categorie[categorie_id]["produits"].append(produit)
-
-    return list(produits_par_categorie.values())
+        produit.pop("mouvements_stock", None)  # historique inutile ici, et volumineux
+    return ranger_par_categorie(produits, CategorieModel.get_categorie_by_id)
 
 
 # approvisionner un produit dans le stock du magasin

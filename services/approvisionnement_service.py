@@ -91,11 +91,32 @@ def _personne(user_id):
     }
 
 
-def serialize_approvisionnement(approvisionnement_data):
+def _memo(cache, cle, calcul):
+    """Résultat de ``calcul()``, lu une seule fois par liste quand ``cache`` est
+    fourni (la liste des approvisionnements relisait chaque article, chaque
+    personne et chaque stock autant de fois qu'ils apparaissaient)."""
+    if cache is None:
+        return calcul()
+    if cle not in cache:
+        cache[cle] = calcul()
+    return cache[cle]
+
+
+def _stocks_du_livreur(livreur_id):
+    """Quantité en stock par article du gérant, et son stock total."""
+    par_article = {}
+    for ligne in StockLivreurModel.get_collection().find({"livreur_id": ObjectId(livreur_id)}):
+        par_article[str(ligne.get("produit_id"))] = ligne.get("quantite", 0)
+    return par_article, sum(par_article.values())
+
+
+def serialize_approvisionnement(approvisionnement_data, cache=None):
     # Celui qui reçoit le stock (gérant) et celui qui l'a remis (admin/manager).
-    livreur = _personne(approvisionnement_data.get("livreur_id"))
-    auteur = _personne(approvisionnement_data.get("admin_id"))
-    modifie_par = _personne(approvisionnement_data.get("modifie_par"))
+    def personne(uid):
+        return _memo(cache, ("personne", str(uid)), lambda: _personne(uid)) if uid else None
+    livreur = personne(approvisionnement_data.get("livreur_id"))
+    auteur = personne(approvisionnement_data.get("admin_id"))
+    modifie_par = personne(approvisionnement_data.get("modifie_par"))
     prenom_livreur = livreur["prenom"] if livreur else ""
     nom_livreur = livreur["nom"] if livreur else ""
     
@@ -103,12 +124,16 @@ def serialize_approvisionnement(approvisionnement_data):
     produits = approvisionnement_data.get("produits", [])
     # Calcul du montant total des produits
     # Note: Le montant total n'est pas calculé ici car il n'est pas stocké dans le modèle
-    quantite_stock_total = 0
     
+    stocks, quantite_stock_total = _memo(
+        cache, ("stocks", str(approvisionnement_data["livreur_id"])),
+        lambda: _stocks_du_livreur(approvisionnement_data["livreur_id"]))
+
     for produit in produits:
         produit_id = produit.get("produit_id")
         if produit_id:
-            produit_data = ProduitModel.get_by_id(produit_id)
+            produit_data = _memo(cache, ("produit", str(produit_id)),
+                                 lambda produit_id=produit_id: ProduitModel.get_by_id(produit_id))
             if produit_data:
                 produit["nom"] = produit_data.get("nom", "Nom inconnu")
                 produit["prix"] = produit_data.get("prix", 0)
@@ -124,20 +149,8 @@ def serialize_approvisionnement(approvisionnement_data):
             produit["nom"] = "ID inconnu"
             produit["prix"] = 0
             
-        # 🔹 Récupérer la quantité en stock actuelle pour ce livreur
-        stock = StockLivreurModel.get_collection().find_one({
-            "livreur_id": ObjectId(approvisionnement_data['livreur_id']),
-            "produit_id": ObjectId(produit_id)
-        })
-        # calculer la somme des quantites de tous les produits du stock du livreur
-        produit["quantite_livreur"] = stock.get("quantite", 0) if stock else 0
-        # calculer la somme de toutes les quantite par produit
-        
-    # Calcul du stock total actuel du livreur (tous produits confondus)
-    all_stocks = StockLivreurModel.get_collection().find({
-        "livreur_id": ObjectId(approvisionnement_data['livreur_id'])
-    })
-    quantite_stock_total = sum(stock.get("quantite", 0) for stock in all_stocks)
+        # Quantité actuellement en stock chez ce gérant pour cet article.
+        produit["quantite_livreur"] = stocks.get(str(produit_id), 0)
 
         
         
@@ -190,7 +203,8 @@ def get_approvisionner_service(magasin_id):
         key=lambda l:l.get("created_at", datetime.min), 
         reverse=True
     )
-    approvisionnement_nettoyees = [serialize_approvisionnement(a) for a in approvisionnement_data_tries]
+    cache = {}  # articles, personnes et stocks lus une seule fois pour toute la liste
+    approvisionnement_nettoyees = [serialize_approvisionnement(a, cache) for a in approvisionnement_data_tries]
     
 
     return approvisionnement_nettoyees, 200
@@ -469,7 +483,8 @@ def get_corbeille_approvisionner_service(magasin_id):
         key=lambda l:l.get("deleted_at", l.get("created_at", datetime.min)), 
         reverse=True
     )
-    approvisionnement_nettoyees = [serialize_approvisionnement(a) for a in approvisionnement_data_tries]
+    cache = {}  # articles, personnes et stocks lus une seule fois pour toute la liste
+    approvisionnement_nettoyees = [serialize_approvisionnement(a, cache) for a in approvisionnement_data_tries]
     
     return approvisionnement_nettoyees, 200
 

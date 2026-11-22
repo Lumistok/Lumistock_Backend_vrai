@@ -26,8 +26,6 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
 from bson import ObjectId
 from flask import current_app
@@ -737,18 +735,18 @@ def clients_d_une_campagne(magasin_id, campagne_id):
 
 
 def _envoyer_email(magasin, destinataire, sujet, texte):
-    from utils.email import _envoyer
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = sujet
-    msg["From"] = current_app.config["MAIL_SENDER"]
-    msg["To"] = destinataire
-    if magasin.get("email"):
-        msg["Reply-To"] = magasin["email"]  # les réponses vont au magasin
+    from utils.email import _envoyer, habiller, message_email
     corps_html = html.escape(texte).replace("\n", "<br>")
-    msg.attach(MIMEText(texte, "plain", "utf-8"))
-    msg.attach(MIMEText(
-        f'<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#0F172A">{corps_html}</div>',
-        "html", "utf-8"))
+    nom_magasin = html.escape(magasin.get("denomination") or magasin.get("nom") or "")
+    contenu = (
+        (f'<p style="margin:0 0 18px;font-size:13px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;'
+         f'color:#3b0764">{nom_magasin}</p>' if nom_magasin else "")
+        + f'<p style="margin:0;font-size:16px;line-height:25px">{corps_html}</p>'
+        + '<p style="margin:28px 0 0;font-size:12px;color:#94a3b8">Message envoyé par '
+        + (nom_magasin or "votre magasin") + " avec Lumistock. Répondez à cet email pour écrire au magasin.</p>"
+    )
+    # Reply-To : les réponses du client vont au magasin, pas à Lumistock.
+    msg = message_email(sujet, destinataire, texte, habiller(contenu, sujet), reply_to=magasin.get("email"))
     ok = _envoyer(msg, destinataire)
     return ok, None, None if ok else "Le serveur email a refusé l'envoi."
 

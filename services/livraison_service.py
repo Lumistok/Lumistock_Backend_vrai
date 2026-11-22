@@ -89,7 +89,10 @@ def creer_livraison(data):
     # Gestion du client par défaut si non fourni
     if not validated_data.get("client_id"):
         validated_data["client_id"] = ClientModel.get_or_create_default_client(validated_data["magasin_id"])
-        
+    # Client de passage : pas de crédit, pour le gérant comme pour les autres vendeurs.
+    if _est_client_de_passage(validated_data["client_id"], validated_data["magasin_id"]):
+        validated_data["paiement_complet_requis"] = True
+
     produits_input = validated_data["produits"]
     produits_final = []
 
@@ -298,6 +301,18 @@ def construire_lignes_magasin(produits_input, prix_impose=False):
     return produits_final, None
 
 
+CREDIT_PASSAGE_REFUSE = ("Vente à crédit impossible pour un client de passage : encaissez la totalité "
+                         "ou choisissez un client enregistré.")
+
+
+def _est_client_de_passage(client_id, magasin_id):
+    """Vrai si ``client_id`` est le client par défaut « Autres » du magasin.
+    Hors application (tests unitaires sans base), comme la valorisation ci-dessous : faux."""
+    if not has_app_context():
+        return False
+    return bool(client_id) and str(client_id) == str(ClientModel.get_or_create_default_client(str(magasin_id)))
+
+
 def est_livraison_manager(livraison):
     """Livraison faite par un admin/manager depuis le stock du MAGASIN
     (et non par un gérant depuis son propre stock)."""
@@ -343,6 +358,10 @@ def creer_livraison_by_manager(data, vendeur_role=None, session_caisse_id=None, 
     # Gestion du client par défaut si non fourni
     if not validated_data.get("client_id"):
         validated_data["client_id"] = ClientModel.get_or_create_default_client(validated_data["magasin_id"])
+    # Client de passage (aucun client choisi, ou « Autres ») : on ne le connaît
+    # pas, il ne peut donc pas partir à crédit, quel que soit le vendeur.
+    if _est_client_de_passage(validated_data["client_id"], validated_data["magasin_id"]):
+        paiement_complet_requis = True
 
     produits_final, erreur = construire_lignes_magasin(validated_data["produits"])
     if erreur:
@@ -721,6 +740,11 @@ def modifier_livraison_service(livraison_id, data, depuis_magasin):
 
     statut_paiement = _paiement_modification(
         livraison, validated_data, update_fields, nouveau_montant_total, deduit_initial)
+    # Une vente passée au client de passage ne peut pas rester à crédit (les
+    # anciennes ventes déjà à crédit sur « Autres » restent modifiables).
+    if statut_paiement != "payé" and "client_id" in update_fields \
+            and _est_client_de_passage(nouveau_client_id, livraison.get("magasin_id")):
+        return {"error": CREDIT_PASSAGE_REFUSE}, 400
     # Ancien champ, gardé pour les écrans et exports qui le lisent encore :
     # il suit le paiement (l'état de la vente est donné par etat_vente).
     update_fields["statut_livraison"] = "livrée" if statut_paiement == "payé" else "en cours"

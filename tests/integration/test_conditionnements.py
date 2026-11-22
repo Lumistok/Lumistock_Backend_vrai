@@ -23,9 +23,17 @@ def _modifier(client, m, pid, conds, **extra):
                       content_type="multipart/form-data")
 
 
+def _client_enregistre(client, m):
+    """Vente à crédit : il faut un client enregistré (pas le client de passage)."""
+    r = client.post("/clients/create", data={"nom": "Client crédit"}, headers=_h(m),
+                    content_type="multipart/form-data")
+    return r.get_json()["client_id"]
+
+
 def _vendre(client, m, pid, cid, n=1):
     return client.post("/admin_or_manager/livraisons", json={"produits": [
         {"produit_id": pid, "conditionnement_id": cid, "quantite_conditionnement": n}],
+        "client_id": _client_enregistre(client, m),
         "statut_paiement": "non payé", "montant_paye": 0}, headers=_h(m))
 
 

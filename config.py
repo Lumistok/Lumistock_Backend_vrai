@@ -75,6 +75,9 @@ class Config:
     # Adresse du frontend, utilisée dans les liens envoyés par email
     # (invitation, réinitialisation du mot de passe).
     FRONTEND_URL = os.getenv("FRONTEND_URL", "https://lumistock.ansedev.com")
+    # Site grand public (projet séparé ../site) : lien « Lumistock » du logo et
+    # du pied de page des emails. Vide : même adresse que FRONTEND_URL.
+    SITE_URL = os.getenv("SITE_URL", "")
 
     # Messagerie clients : SMS (Orange, Twilio, ou "console" = simulation).
     SMS_PROVIDER = os.getenv("SMS_PROVIDER", "")

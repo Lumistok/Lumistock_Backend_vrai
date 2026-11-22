@@ -28,8 +28,6 @@ import logging
 import re
 import secrets
 from datetime import datetime, timedelta
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from html import escape
 
 from bson import ObjectId
@@ -343,7 +341,7 @@ def _emails_staff():
 
 
 def _email_staff(conv, questions, destinataire, rappel=False):
-    from utils.email import lien_frontend
+    from utils.email import habiller, lien_frontend, message_email
 
     lien = lien_frontend(f"/superadmin/dashboard/assistant?c={conv['_id']}")
     nom = conv.get("nom") or "Un visiteur"
@@ -353,22 +351,17 @@ def _email_staff(conv, questions, destinataire, rappel=False):
              else f"{nom} ({conv.get('email')}) a posé plusieurs questions à {NOM_ASSISTANT} et attend un conseiller :")
     liste_txt = "\n".join(f"- {q}" for q in questions)
     liste_html = "".join(f'<li style="margin:4px 0">{escape(q)}</li>' for q in questions)
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = sujet
-    msg["From"] = current_app.config.get("MAIL_SENDER")
-    msg["To"] = destinataire
     plain = f"Bonjour,\n\n{intro}\n{liste_txt}\n\nRépondre : {lien}\n\n{NOM_ASSISTANT}, l'assistante Lumistock\n"
     html = (
-        '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#0f172a;max-width:600px">'
-        f"<p>Bonjour,</p><p>{escape(intro)}</p>"
-        f'<ul style="padding-left:20px;color:#334155">{liste_html}</ul>'
-        f'<p style="margin:28px 0"><a href="{escape(lien)}" style="background:#3b0764;color:#ffffff;'
-        'padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold">Répondre dans le chat</a></p>'
-        f'<p style="color:#64748b;font-size:13px">{NOM_ASSISTANT}, l\'assistante Lumistock</p></div>'
+        f"<p style=\"margin:0 0 14px\">Bonjour,</p><p style=\"margin:0 0 14px\">{escape(intro)}</p>"
+        '<table width="100%" cellspacing="0" cellpadding="0" role="presentation" style="border-collapse:collapse">'
+        '<tr><td style="padding:12px 18px;border-left:3px solid #3b0764;background:#FAF5FF;border-radius:6px">'
+        f'<ul style="margin:0;padding-left:18px;color:#334155;font-size:15px;line-height:23px">{liste_html}</ul>'
+        "</td></tr></table>"
+        + '<table cellspacing="0" cellpadding="0" role="presentation" style="border-collapse:collapse;margin:28px 0 8px"><tr><td bgcolor="#3b0764" style="border-radius:10px;background-color:#3b0764"><a href="{lien}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:10px">{texte}</a></td></tr></table>'.format(lien=escape(lien), texte="Répondre dans le chat")
+        + f'<p style="margin:20px 0 0;color:#64748b;font-size:13px">{NOM_ASSISTANT}, l\'assistante Lumistock</p>'
     )
-    msg.attach(MIMEText(plain, "plain", "utf-8"))
-    msg.attach(MIMEText(html, "html", "utf-8"))
-    return msg
+    return message_email(sujet, destinataire, plain, habiller(html, sujet))
 
 
 def _prevenir_staff(conv, rappel=False, questions=None):
