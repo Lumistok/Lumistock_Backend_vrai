@@ -44,6 +44,7 @@ from services.rapport_service import (
     famille_mouvement,
     rapport_encaissements,
 )
+from utils.heure import maintenant as heure_magasin
 
 # --------------------------------------------------------------------------- plan comptable
 # clé : (libellé, compte SYSCOHADA, rubrique du compte de résultat)
@@ -362,7 +363,7 @@ class _Contexte:
         dates += [m["date"] for m in self.mouvements] + [f["date"] for f in self.factures if f["date"]]
         dates += [d for a in self.immobilisations if (d := _date(a.get("date_achat")))]
         dates += [o["date"] for o in self.financements if o["date"]]
-        return min(dates) if dates else datetime.now().replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        return min(dates) if dates else heure_magasin().replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
 
     def stock_a(self, date):
         """Valeur d'achat du stock (magasin + livreurs) à la date.
@@ -378,7 +379,7 @@ class _Contexte:
         for s in StockLivreurModel.get_collection().find({}):
             if str(s.get("produit_id")) in ids:
                 chez_livreurs[str(s.get("produit_id"))] += max(_num(s.get("quantite")), 0)
-        passe = date < datetime.now()
+        passe = date < heure_magasin()
         total = 0.0
         for p in self.produits:
             supprime = heure_locale(p.get("deleted_at"))
@@ -579,7 +580,7 @@ def parametres(magasin_id):
 def enregistrer_parametres(magasin_id, solde_ouverture, date_ouverture, soldes=None):
     champs = {
         "compta_solde_ouverture": float(solde_ouverture or 0),
-        "compta_date_ouverture": _date(date_ouverture) or datetime.now().replace(hour=0, minute=0, second=0, microsecond=0),
+        "compta_date_ouverture": _date(date_ouverture) or heure_magasin().replace(hour=0, minute=0, second=0, microsecond=0),
     }
     if soldes:
         detail = {c: float(soldes.get(c) or 0) for c in COMPTES_OUVERTURE}
@@ -693,7 +694,7 @@ def _bilan(ctx, fin, reglages, soldes_tresorerie):
         poste(actif, "tresorerie", compte, LIBELLES_TRESORERIE[compte], max(soldes_tresorerie.get(compte, 0.0), 0))
 
     # Passif
-    passe = fin < datetime.now()
+    passe = fin < heure_magasin()
     avances = ctx.avances_clients - (sum(m["montant"] for m in ctx.comptes_clients if m["date"] > fin) if passe else 0)
     dues = ctx.charges_dues(fin)
     dette = lambda compte: sum(c["montant"] for c in dues if compte_dette(c["categorie"]) == compte)
@@ -773,7 +774,7 @@ def synthese(magasin_id, debut, fin):
     evolution = []
     for mois in range(1, 13):
         d, f = datetime(fin.year, mois, 1), _fin_de_mois(fin.year, mois)
-        if d > datetime.now():
+        if d > heure_magasin():
             break
         m = _resultat(ctx, d, f)
         evolution.append({"mois": mois, "ca": _arrondi(m["ca"]), "marge": _arrondi(m["marge"]),
@@ -788,7 +789,7 @@ def synthese(magasin_id, debut, fin):
     a_payer = ctx.charges_dues(fin)
     dettes_charges = sum(c["montant"] for c in a_payer)
     dettes_factures = ctx.dettes_factures(fin)
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     en_retard = [c for c in a_payer if c["date_echeance"] and c["date_echeance"] < maintenant]
     factures_ouvertes = [f for f in ctx.factures
                          if f["ttc"] - sum(a["ttc"] for a in f["avoirs"]) - sum(r_["montant"] for r_ in f["paiements"]) > 0.004]
@@ -872,7 +873,7 @@ def situation_fiscale(magasin_id, annee, params):
     fin_annee = _fin_de_mois(annee, 12)
     ctx = _Contexte(magasin_id, DEBUT_HISTOIRE, fin_annee)
     depart = _debut_comptable(ctx, reglages)
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     ops = ctx.operations_fiscales
     somme = lambda type_, periode: sum(o["montant"] for o in ops if o["type"] == type_ and o["periode"] == periode)
 
@@ -1201,7 +1202,7 @@ def generer_charges_recurrentes(magasin_id, annee, mois):
 # --------------------------------------------------------------------------- compatibilité
 def resume_global(magasin_id):
     """Résumé depuis le début (ancienne route /managers/stats/profit-perte)."""
-    fin = datetime.now()
+    fin = heure_magasin()
     ctx = _Contexte(magasin_id, DEBUT_HISTOIRE, fin)
     r = _resultat(ctx, DEBUT_HISTOIRE, fin)
     charges = _charges_totales(r)

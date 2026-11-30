@@ -73,6 +73,18 @@ DONNÉES DU MAGASIN :
 {faits}"""
 
 _cache_analyses = {}
+DUREE_CONSERVATION_ANALYSE = 24 * 3600  # secondes : dernière analyse réaffichée sans appel à l'IA
+
+
+def _sections_attendues(consignes):
+    """Titres « ## … » imposés par les consignes."""
+    return [ligne[3:].strip().lower() for ligne in consignes.splitlines() if ligne.startswith("## ")]
+
+
+def _manquantes(texte, attendues):
+    """Nombre de sections imposées absentes du texte (titre suivi d'un contenu)."""
+    titres = {ligne.lstrip("#").strip().lower() for ligne in texte.splitlines() if ligne.startswith("#")}
+    return sum(1 for t in attendues if not any(t in titre for titre in titres))
 
 
 class AIService:
@@ -82,14 +94,22 @@ class AIService:
         return client_ia()
 
     # ------------------------------------------------------------------ analyse
-    def get_business_insights(self, user, forcer=False):
+    def get_business_insights(self, user, forcer=False, cache_seul=False):
         """Analyse du magasin (admin/manager) ou du portefeuille d'un gérant.
+
+        ``cache_seul`` : renvoie la dernière analyse déjà faite (sans appeler
+        l'IA, donc sans coût), ou None s'il n'y en a pas — l'écran la réaffiche
+        en revenant sur le tableau de bord.
 
         :raises IANonConfiguree, IAErreur:
         """
         cle = (str(user["_id"]), user.get("role"))
         maintenant = horloge.monotonic()
         en_cache = _cache_analyses.get(cle)
+        if cache_seul:
+            if en_cache and maintenant - en_cache[0] < DUREE_CONSERVATION_ANALYSE:
+                return {**en_cache[1], "depuis_cache": True}
+            return None
         if en_cache and not forcer and maintenant - en_cache[0] < DUREE_CACHE_ANALYSE:
             return {**en_cache[1], "depuis_cache": True}
 
@@ -97,14 +117,24 @@ class AIService:
         role = user.get("role")
         consignes = (CONSIGNES_ANALYSE if role in ("admin", "manager")
                      else CONSIGNES_CAISSIER if role == "caissier" else CONSIGNES_GERANT)
-        texte = appeler_ia(
-            [
-                {"role": "system", "content": consignes},
-                {"role": "user", "content": f"Nous sommes le {date_locale_texte()}.\n\n{faits_en_texte(faits)}"},
-            ],
-            temperature=0.3,
-            max_tokens=1300,  # montants écrits en entier : réponse plus longue, ne pas la couper
-        )
+        messages = [
+            {"role": "system", "content": consignes},
+            {"role": "user", "content": f"Nous sommes le {date_locale_texte()}.\n\n{faits_en_texte(faits)}"},
+        ]
+        attendues = _sections_attendues(consignes)
+        # Une analyse incomplète (sections manquantes) est redemandée une fois ;
+        # on garde la plus complète des deux.
+        texte = None
+        for _ in range(2):
+            essai = appeler_ia(
+                messages,
+                temperature=0.2,
+                max_tokens=1300,  # montants écrits en entier : réponse plus longue, ne pas la couper
+            )
+            if texte is None or _manquantes(essai, attendues) < _manquantes(texte, attendues):
+                texte = essai
+            if _manquantes(texte, attendues) == 0:
+                break
         resultat = {"insights": texte, "genere_le": datetime.utcnow().isoformat() + "Z", "periode": faits.get("periode")}
         _cache_analyses[cle] = (maintenant, resultat)
         return {**resultat, "depuis_cache": False}

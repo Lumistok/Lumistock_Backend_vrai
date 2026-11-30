@@ -14,7 +14,8 @@ from datetime import datetime
 from bson import ObjectId
 
 from extensions import db
-from services.tva_service import TAUX_TVA, code_pays
+from services.tva_service import TAUX_TVA, code_pays, taux_tva_magasin
+from utils.heure import maintenant as heure_magasin
 
 # Impôt sur les sociétés (en %, centimes additionnels compris) et minimum
 # fiscal (en % du chiffre d'affaires) du régime réel, par code pays ISO.
@@ -64,13 +65,17 @@ def parametres_fiscaux(magasin_id):
     m = _magasin(magasin_id)
     code = code_pays(m)
     reglages = m.get("fiscalite") or {}
-    taux_tva = TAUX_TVA.get(code)
+    taux_tva = taux_tva_magasin(m)
     taux_is_defaut, minimum_defaut = TAUX_IS.get(code), TAUX_MINIMUM.get(code, 0.0)
     regime = reglages.get("regime") if reglages.get("regime") in REGIMES else "reel"
     return {
         "pays": m.get("pays") or code or None,
         "code_pays": code or None,
         "taux_tva": taux_tva,
+        # Taux standard du pays (None si le pays n'est pas dans la table) : un taux
+        # saisi par le magasin le remplace (pays hors table, taux réduit, loi nouvelle).
+        "taux_tva_defaut": TAUX_TVA.get(code),
+        "taux_tva_personnalise": reglages.get("taux_tva"),
         "assujetti_tva": bool(reglages.get("assujetti_tva", taux_tva is not None)),
         "regime": regime,
         "regimes": [{"value": k, "label": v} for k, v in REGIMES.items()],
@@ -94,7 +99,8 @@ def enregistrer_parametres_fiscaux(magasin_id, data):
         if data["regime"] not in REGIMES:
             raise ValueError("Régime fiscal inconnu.")
         reglages["regime"] = data["regime"]
-    for cle, libelle in (("taux_is", "Taux de l'impôt sur le résultat"), ("taux_minimum", "Taux du minimum fiscal")):
+    for cle, libelle in (("taux_tva", "Taux de TVA"), ("taux_is", "Taux de l'impôt sur le résultat"),
+                         ("taux_minimum", "Taux du minimum fiscal")):
         if cle in data:
             reglages[cle] = None if data[cle] in (None, "") else _nombre(data[cle], libelle)
     if "capital_social" in data:
@@ -156,7 +162,7 @@ def creer_operation(magasin_id, data, par=None):
     if type_ not in TYPES_OPERATIONS:
         raise ValueError("Type de paiement d'impôt inconnu.")
     montant = _nombre(data.get("montant"), "Montant", 0.01, 1e15)
-    quand = _date(data.get("date")) or datetime.now()
+    quand = _date(data.get("date")) or heure_magasin()
     verifier_dates(magasin_id, quand)
     document = {
         "magasin_id": ObjectId(str(magasin_id)), "type": type_, "periode": _periode_valide(type_, data.get("periode")),

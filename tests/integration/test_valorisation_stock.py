@@ -261,3 +261,41 @@ def test_le_cout_ne_se_modifie_plus_a_la_main_apres_un_achat(client, magasin):
     r = client.put(f"/produits/{produit_id}", data={"prix_achat": str(cout), "nom": "Huile 1L"}, headers=admin,
                    content_type="multipart/form-data")
     assert r.status_code == 200, r.get_json()
+
+
+@pytest.mark.parametrize("methode, apres_reappro, apres_5, cout_5_vendues", [
+    # 20 achetés à 2000, 15 vendus, 20 rachetés à 2500, puis 5 vendus.
+    ("FIFO", 2000, 2500, 2000),   # les 5 du 1er lot partent d'abord, puis le coût passe à 2500
+    ("LIFO", 2500, 2500, 2500),   # le lot à 2500 part d'abord ; 2000 revient quand il est épuisé
+    ("CMUP", 2400, 2400, 2400),   # moyenne pondérée : (5×2000 + 20×2500) / 25
+])
+def test_cout_affiche_selon_la_methode(client, magasin, methode, apres_reappro, apres_5, cout_5_vendues):
+    m = magasin
+    _choisir(client, m, methode)
+    r = client.post("/produits", data={"nom": "Lait", "prix": "5000", "prix_achat": "2000", "quantite": "20", "unite": "u"},
+                    headers=_h(m, "admin"), content_type="multipart/form-data")
+    pid = r.get_json()["produit_id"]
+
+    def vendre(q):
+        r = client.post("/admin_or_manager/livraisons", json={"produits": [{"produit_id": pid, "quantite": q}],
+                        "statut_paiement": "payé", "montant_paye": 5000 * q}, headers=_h(m, "admin"))
+        assert r.status_code == 201, r.get_json()
+        with client.application.app_context():
+            return db.tables.livraisons.find_one({"_id": ObjectId(r.get_json()["livraison_id"])})["produits"][0]
+
+    def affiche():
+        liste = client.get("/produits", headers=_h(m, "admin")).get_json()
+        p = next(x for x in liste if x["_id"] == pid)
+        return p["cout_achat_actuel"], p["prix_achat"]
+
+    vendre(15)
+    assert affiche()[0] == 2000
+    client.post(f"/produits/{pid}/approvisionner", json={"quantite": 20, "prix_achat": 2500}, headers=_h(m, "admin"))
+    cout, moyen = affiche()
+    assert cout == apres_reappro and moyen == 2400  # la moyenne reste celle de la valeur du stock
+    assert vendre(5)["prix_achat"] == cout_5_vendues
+    assert affiche()[0] == apres_5
+    if methode == "LIFO":
+        vendre(15)                        # il reste 5 à 2500 et 5 à 2000
+        vendre(5)                         # le dernier lot à 2500 est épuisé
+        assert affiche()[0] == 2000       # le coût redevient celui du 1er lot

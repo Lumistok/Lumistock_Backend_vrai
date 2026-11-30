@@ -5,6 +5,7 @@ from bson.objectid import ObjectId
 from collections import defaultdict
 from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
+from utils.heure import maintenant as heure_magasin, aujourdhui as jour_magasin
 
 
 
@@ -91,7 +92,7 @@ def get_chiffre_affaires_total_par_livreur(livreur_id):
     - Le chiffre d'affaires total du livreur (toutes périodes),
     - La variation du chiffre d'affaires de cette semaine par rapport à la précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
 
     # Semaine actuelle
     start_of_week = today - timedelta(days=today.weekday())  # Lundi
@@ -170,7 +171,7 @@ def get_revenus_par_periode_par_livreur(livreur_id, granularity='jour', page=0):
         revenus_par_periode[key] += montant
 
     # Construction des périodes cibles selon granularité et page
-    now = date.today()
+    now = jour_magasin()
     periodes = []
 
     if granularity == "jour":
@@ -289,7 +290,7 @@ def get_nombre_livraisons_total_par_livreur(livreur_id):
     - Le nombre total de livraisons effectuées (toutes périodes),
     - La variation par rapport à la semaine précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
 
     # Semaine actuelle
     # today.weekday() = 0  retourne le jour de la semaine (0 pour lundi à 6 pour dimanche).
@@ -335,7 +336,7 @@ def get_nombre_clients_uniques_par_livreur(livreur_id):
     - Le nombre total de livraisons effectuées,
     - La variation du nombre de clients uniques cette semaine par rapport à la précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
     start_of_week = today - timedelta(days=today.weekday())
     start_date = datetime(start_of_week.year, start_of_week.month, start_of_week.day)
     end_date = today
@@ -381,7 +382,7 @@ def get_nombre_produits_uniques_par_livreur(livreur_id):
     - La quantité totale de produits livrés (historique),
     - Et la variation sur les produits uniques par rapport à la semaine précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
     start_of_week = today - timedelta(days=today.weekday())
     start_date = datetime(start_of_week.year, start_of_week.month, start_of_week.day)
     end_date = today

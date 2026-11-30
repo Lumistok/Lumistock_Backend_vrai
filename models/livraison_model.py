@@ -203,6 +203,10 @@ class LivraisonModel:
             livraison["vendeur_role"] = data["vendeur_role"]
         if data.get("session_caisse_id"):
             livraison["session_caisse_id"] = ObjectId(data["session_caisse_id"])
+        # Caissier qui a encaissé. Pour le caissier d'un gérant, livreur_id reste le
+        # gérant (le stock vendu est le sien) et caissier_id désigne la caissière.
+        if data.get("caissier_id"):
+            livraison["caissier_id"] = ObjectId(data["caissier_id"])
 
         result = LivraisonModel.get_collection().insert_one(livraison)
         if livraison["have_ristourne"]:
@@ -251,7 +255,7 @@ class LivraisonModel:
        
 
     @staticmethod
-    def get_all_livraisons(magasin_id=None, livreur_id=None):
+    def get_all_livraisons(magasin_id=None, livreur_id=None, caissier_id=None):
         if magasin_id is None:
             try:
                 data = inject_magasin_id({})
@@ -262,7 +266,11 @@ class LivraisonModel:
         query = {"magasin_id": ObjectId(magasin_id), "deleted_at": {"$exists": False}}
         if livreur_id:
             query["livreur_id"] = ObjectId(livreur_id)
-            
+        if caissier_id:
+            # Ventes d'un caissier : les siennes (stock du magasin) et celles faites
+            # pour le gérant auquel il est rattaché (caissier_id).
+            query["$or"] = [{"livreur_id": ObjectId(caissier_id)}, {"caissier_id": ObjectId(caissier_id)}]
+
         return list(LivraisonModel.get_collection().find(query))
 
        

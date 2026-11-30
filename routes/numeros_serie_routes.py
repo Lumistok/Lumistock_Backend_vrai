@@ -13,6 +13,7 @@ from models.produit_model import ProduitModel
 from services import numeros_serie_service as ns
 from utils.decorators import role_required
 from utils.inject_magasin_id import inject_magasin_id
+from utils.heure import maintenant as heure_magasin, vers_local as _vers_local_magasin, vers_utc as _vers_utc_magasin
 
 numeros_serie_bp = Blueprint("numeros_serie", __name__, url_prefix="/numeros-serie")
 
@@ -30,11 +31,11 @@ def _jour_utc(texte, defaut):
         jour = datetime.strptime(texte, "%Y-%m-%d") if texte else defaut
     except ValueError:
         jour = defaut
-    return datetime.utcfromtimestamp(time.mktime(jour.timetuple()))
+    return _vers_utc_magasin(jour)
 
 
 def _periode():
-    aujourd_hui = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    aujourd_hui = heure_magasin().replace(hour=0, minute=0, second=0, microsecond=0)
     debut = _jour_utc(request.args.get("debut"), aujourd_hui.replace(day=1))
     fin = _jour_utc(request.args.get("fin"), aujourd_hui) + timedelta(days=1)
     return debut, fin
@@ -110,7 +111,7 @@ def exporter_sorties():
     ws.title = "Numéros sortis"
     ws.append(["Date", "Numéro de série", "Article", "Sortie", "Client", "Par", "Prix", "Revenu ensuite", "État actuel"])
     for l in lignes:
-        quand = datetime.fromisoformat(l["date"]) + (datetime.now() - datetime.utcnow()) if l["date"] else None
+        quand = _vers_local_magasin(datetime.fromisoformat(l["date"])) if l["date"] else None
         ws.append([quand.strftime("%d/%m/%Y %H:%M") if quand else "", l["numero_serie"], l["produit"], l["libelle"],
                    l.get("client_nom") or "", l.get("par_nom") or "", l.get("prix"),
                    l.get("revenu_libelle") or "", l.get("statut_actuel")])

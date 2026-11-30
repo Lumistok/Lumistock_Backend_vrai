@@ -26,6 +26,7 @@ marshmallow>=3.20,<4
 mistune
 numpy
 openpyxl
+Pillow  # logo de l'entreprise dans les exports Excel (openpyxl)
 packaging
 pandas
 pluggy

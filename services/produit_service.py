@@ -15,6 +15,7 @@ from datetime import datetime
 from services import numeros_serie_service
 from services.numeros_serie_service import ErreurNumeroSerie
 from utils.dates import iso_utc
+from utils.heure import maintenant as heure_magasin
 
 
 def _vrai(valeur):
@@ -26,6 +27,18 @@ def _acteur(admin_id):
     return {"admin_id": admin_id,
             "admin_nom": f"{user.get('first_name', '')} {user.get('name', '')}".strip() if user else None}
 
+def _erreur_homonyme(magasin_id, nom, exclude_id=None):
+    """Réponse 409 si un article du MÊME magasin porte déjà ce nom (casse et
+    espaces ignorés) ; un article d'un autre magasin ne gêne pas."""
+    produit = ProduitModel.homonyme(magasin_id, nom, exclude_id)
+    if not produit:
+        return None
+    if produit.get("deleted_at"):
+        return {"error": f"Un article « {produit.get('nom')} » est dans la corbeille de ce magasin : "
+                         "restaurez-le depuis la corbeille ou supprimez-le définitivement avant d'en créer un nouveau."}, 409
+    return {"error": f"Cet article existe déjà dans ce magasin (« {produit.get('nom')} »)."}, 409
+
+
 # Créer ou enregister un nouveau produit
 def create_produit_service(data, image_file):
     # Vérification de l'obligation du code-barre si le mode est activé pour l'utilisateur
@@ -36,8 +49,9 @@ def create_produit_service(data, image_file):
             return {"error": "Le code-barre est obligatoire lorsque le mode Lecteur est activé."}, 400
 
     # Contrôles d'unicité AVANT d'enregistrer l'image, pour ne pas laisser de fichier orphelin.
-    if ProduitModel.nom_existe(data["magasin_id"], data["nom"]):
-        return {"error": "Cet article existe déjà dans ce magasin"}, 409
+    erreur_nom = _erreur_homonyme(data["magasin_id"], data["nom"])
+    if erreur_nom:
+        return erreur_nom
     if ProduitModel.code_barre_existe(data["magasin_id"], data.get("code_barre")):
         return {"error": "Ce code-barre est déjà utilisé par un autre article du magasin."}, 409
 
@@ -327,6 +341,16 @@ def update_produit_service(produit_id, data, image_file=None):
         if data["quantite"] < 0:
             return {"error": "La quantité doit être un entier positif"}, 400
 
+    if "nom" in data:
+        from utils.noms import nettoyer_nom
+
+        data["nom"] = nettoyer_nom(data["nom"])
+        if not data["nom"]:
+            return {"error": "Le nom de l'article ne peut pas être vide."}, 400
+        erreur_nom = _erreur_homonyme(produit_avant["magasin_id"], data["nom"], exclude_id=produit_id)
+        if erreur_nom:
+            return erreur_nom
+
     if data.get("code_barre") and ProduitModel.code_barre_existe(
         produit_avant["magasin_id"], data["code_barre"], exclude_id=produit_id
     ):
@@ -340,13 +364,20 @@ def update_produit_service(produit_id, data, image_file=None):
             return {"error": str(error)}, 400
 
 
-    # Suivi par numéro de série : activation (numéros du stock actuel) ou arrêt.
+    # Suivi par numéro de série. Pour un article suivi, le stock = les numéros :
+    # - activation : les numéros saisis sont les unités en stock (autant qu'on
+    #   veut ; le stock s'ajuste au nombre saisi, comme un inventaire) ;
+    # - article déjà suivi : les numéros saisis sont des unités AJOUTÉES au stock
+    #   (inventaire) ; pour sortir une unité : vente ou avarie ;
+    # - la quantité tapée à la main n'est jamais prise en compte.
     suivi_avant = numeros_serie_service.est_suivi(produit_avant)
     suivi_demande = _vrai(data.pop("suivi_serie")) if "suivi_serie" in data else suivi_avant
     numeros_saisis = data.pop("numeros_serie", None)
-    if suivi_demande and data.get("quantite") is not None and int(data["quantite"]) != int(ancienne_quantite):
-        return {"error": "Le stock d'un article suivi par numéro de série change par un approvisionnement "
-                         "(nouveaux numéros) ou une avarie (numéros choisis), pas en modifiant la quantité."}, 400
+    acteur_serie = _acteur(data.get("admin_id"))
+    cout_unite = float(produit_avant.get("dernier_prix_achat", produit_avant.get("prix_achat", 0)) or 0)
+    # Écritures des numéros, faites seulement une fois la modification acceptée.
+    actions_serie = []
+    quantite_saisie = data.pop("quantite", None) if suivi_demande else None  # remplacée par le nombre de numéros
     if suivi_demande and not suivi_avant:
         if not numeros_serie_service.actif(produit_avant["magasin_id"]):
             return {"error": "Activez d'abord les numéros de série dans Paramètres › Stock."}, 400
@@ -359,17 +390,34 @@ def update_produit_service(produit_id, data, image_file=None):
             return {"error": f"{chez_gerants} unité(s) de cet article sont chez des gérants : faites-les revenir au "
                              "magasin avant d'activer le suivi par numéro de série."}, 400
         try:
-            numeros = numeros_serie_service.verifier_nouveaux(produit_avant, numeros_saisis, int(ancienne_quantite))
+            liste = numeros_serie_service._liste(numeros_saisis)
+            numeros = numeros_serie_service.verifier_nouveaux(produit_avant, liste, len(liste))
         except ErreurNumeroSerie as err:
             return {"error": str(err)}, err.statut
-        numeros_serie_service.entrer(produit_avant, numeros, "stock existant",
-                                     cout=float(produit_avant.get("prix_achat") or 0), acteur=_acteur(data.get("admin_id")))
-        ProduitModel.get_collection().update_one({"_id": produit_avant["_id"]}, {"$set": {"suivi_serie": True}})
+        actions_serie.append(lambda n=numeros: numeros_serie_service.entrer(
+            produit_avant, n, "stock existant", cout=float(produit_avant.get("prix_achat") or 0), acteur=acteur_serie))
+        actions_serie.append(lambda: ProduitModel.get_collection().update_one(
+            {"_id": produit_avant["_id"]}, {"$set": {"suivi_serie": True}}))
+        data["quantite"] = len(numeros)
     elif suivi_avant and not suivi_demande:
-        numeros_serie_service.arreter_suivi(produit_avant, _acteur(data.get("admin_id")))
-        ProduitModel.get_collection().update_one({"_id": produit_avant["_id"]}, {"$set": {"suivi_serie": False}})
-    elif suivi_avant and data.get("conditionnements"):
-        return {"error": "Un article suivi par numéro de série se vend à l'unité : pas de conditionnement."}, 400
+        actions_serie.append(lambda: numeros_serie_service.arreter_suivi(produit_avant, acteur_serie))
+        actions_serie.append(lambda: ProduitModel.get_collection().update_one(
+            {"_id": produit_avant["_id"]}, {"$set": {"suivi_serie": False}}))
+    elif suivi_avant:
+        if data.get("conditionnements"):
+            return {"error": "Un article suivi par numéro de série se vend à l'unité : pas de conditionnement."}, 400
+        liste = numeros_serie_service._liste(numeros_saisis)
+        if liste:
+            try:
+                numeros = numeros_serie_service.verifier_nouveaux(produit_avant, liste, len(liste))
+            except ErreurNumeroSerie as err:
+                return {"error": str(err)}, err.statut
+            actions_serie.append(lambda n=numeros: numeros_serie_service.entrer(
+                produit_avant, n, "ajustement d'inventaire", cout=cout_unite, acteur=acteur_serie))
+            data["quantite"] = int(ancienne_quantite) + len(numeros)
+    if quantite_saisie is not None and int(quantite_saisie) != int(data.get("quantite", ancienne_quantite)):
+        return {"error": "Le stock d'un article suivi par numéro de série est le nombre de ses numéros : ajoutez des "
+                         "numéros ici ou par un approvisionnement, retirez-en par une vente ou une avarie."}, 400
 
     # Coût d'achat : calculé par la valorisation, il ne s'écrit pas
     # directement. Une modification n'est acceptée que comme correction du
@@ -407,6 +455,8 @@ def update_produit_service(produit_id, data, image_file=None):
         ProduitModel.update_produit(produit_id, data)
     except ErreurConditionnement as erreur:
         return {"error": str(erreur)}, 400  # réponse ≥ 400 : rien n'est enregistré
+    for action in actions_serie:
+        action()
     produit_apres = ProduitModel.get_by_id(produit_id)
 
     # Vérifier si la quantité a changé
@@ -813,9 +863,9 @@ def get_all_magasin_mouvements_service(magasin_id, year=None, type_mouvement=Non
         try:
             year = int(year)
         except ValueError:
-            year = datetime.now().year
+            year = heure_magasin().year
     else:
-        year = datetime.now().year
+        year = heure_magasin().year
     
     start_date = datetime(year, 1, 1)
     end_date = datetime(year, 12, 31, 23, 59, 59)

@@ -41,6 +41,8 @@ class ProduitModel:
     
     @staticmethod
     def create_produit(data, image_filename=None):
+        from utils.noms import nettoyer_nom
+
         quantite = int(data["quantite"])
         
         #  Vérifier si un produit avec le même nom existe déjà dans ce magasin
@@ -64,7 +66,7 @@ class ProduitModel:
             description = ""
 
         produit = {
-            "nom": data["nom"],
+            "nom": nettoyer_nom(data["nom"]),
             "description": description,
             "image": image_filename,
             "prix": float(data["prix"]),
@@ -138,9 +140,24 @@ class ProduitModel:
         return produit
 
     @staticmethod
+    def homonyme(magasin_id, nom, exclude_id=None):
+        """Article du magasin portant déjà ce nom (casse et espaces ignorés),
+        corbeille comprise ; None s'il n'y en a pas. Les autres magasins ne
+        comptent pas : chaque magasin a son propre catalogue."""
+        from utils.noms import cle_nom
+
+        cle = cle_nom(nom)
+        if not cle:
+            return None
+        for produit in ProduitModel.get_collection().find(
+                {"magasin_id": ObjectId(str(magasin_id))}, {"_id": 1, "nom": 1, "deleted_at": 1}):
+            if cle_nom(produit.get("nom")) == cle and str(produit["_id"]) != str(exclude_id):
+                return produit
+        return None
+
+    @staticmethod
     def nom_existe(magasin_id, nom, exclude_id=None):
-        produit = ProduitModel.get_collection().find_one({"nom": nom, "magasin_id": ObjectId(str(magasin_id))})
-        return bool(produit) and str(produit["_id"]) != str(exclude_id)
+        return ProduitModel.homonyme(magasin_id, nom, exclude_id) is not None
 
     @staticmethod
     def code_barre_existe(magasin_id, code_barre, exclude_id=None, exclude_cond_id=None):

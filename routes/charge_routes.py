@@ -13,6 +13,7 @@ from services.cloture_service import PeriodeVerrouillee, verifier_dates
 from utils import pieces_jointes
 from utils.decorators import role_required
 from utils.inject_magasin_id import inject_magasin_id
+from utils.heure import maintenant as heure_magasin
 
 charge_bp = Blueprint("charge_bp", __name__)
 
@@ -87,7 +88,7 @@ def create_charge():
         return jsonify({"error": str(e)}), 401
 
     try:
-        verifier_dates(data["magasin_id"], data.get("date_charge") or datetime.now(), data.get("date_paiement"))
+        verifier_dates(data["magasin_id"], data.get("date_charge") or heure_magasin(), data.get("date_paiement"))
     except PeriodeVerrouillee as e:
         return jsonify({"error": str(e)}), 409
     charge_id = ChargeModel.create_charge(data)
@@ -170,7 +171,7 @@ def payer_charge(charge_id):
     except ValidationError as err:
         return jsonify({"error": err.messages}), 400
     try:
-        verifier_dates(_magasin(), data.get("date_paiement") or datetime.now())
+        verifier_dates(_magasin(), data.get("date_paiement") or heure_magasin())
     except PeriodeVerrouillee as e:
         return jsonify({"error": str(e)}), 409
     charge = ChargeModel.payer(charge_id, _magasin(), data.get("date_paiement"), data.get("mode_paiement"))
@@ -196,7 +197,7 @@ def generer_recurrentes():
           properties:
             mois: {type: string, example: "2026-10", description: Mois visé (par défaut le mois en cours)}
     """
-    mois = (request.get_json(silent=True) or {}).get("mois") or datetime.now().strftime("%Y-%m")
+    mois = (request.get_json(silent=True) or {}).get("mois") or heure_magasin().strftime("%Y-%m")
     try:
         annee, numero = (int(x) for x in str(mois).split("-")[:2])
         if not 1 <= numero <= 12:

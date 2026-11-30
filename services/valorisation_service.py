@@ -339,6 +339,25 @@ def restituer_partiel_ligne(ligne, quantite, origine="retour client"):
     return ligne
 
 
+def cout_courant(lots, methode, defaut=0.0):
+    """Coût d'achat de l'article selon la méthode : celui de la prochaine unité vendue.
+
+    - CMUP : coût moyen pondéré du stock ;
+    - FIFO : prix du lot le plus ancien encore en stock (il change quand ce lot est épuisé) ;
+    - LIFO : prix du lot le plus récent encore en stock.
+    C'est ce coût que voit l'utilisateur. La valeur du stock, elle, reste
+    « quantité × coût moyen des lots restants » (``prix_achat``), exacte quelle
+    que soit la méthode.
+    """
+    restants = [lot for lot in (lots or []) if float(lot.get("quantite_restante") or 0) > _EPS]
+    if not restants:
+        return float(defaut or 0)
+    if methode not in ("FIFO", "LIFO"):
+        return _cout_moyen(restants, defaut)
+    ordre = sorted(restants, key=lambda lot: _date(lot["date"]), reverse=(methode == "LIFO"))
+    return float(ordre[0]["prix_unitaire"] or 0)
+
+
 def etat_stock(produit_id, magasin_id):
     """Résumé de la valorisation d'un produit (pour l'interface)."""
     produit, lots = charger_lots(produit_id)
@@ -348,11 +367,7 @@ def etat_stock(produit_id, magasin_id):
     restants = [lot for lot in lots if lot["quantite_restante"] > _EPS]
     quantite = sum(lot["quantite_restante"] for lot in restants)
     valeur = sum(lot["quantite_restante"] * lot["prix_unitaire"] for lot in restants)
-    ordre = sorted(restants, key=lambda lot: _date(lot["date"]), reverse=(methode == "LIFO"))
-    if methode == "CMUP":
-        prochain = _cout_moyen(restants, produit.get("prix_achat", 0))
-    else:
-        prochain = ordre[0]["prix_unitaire"] if ordre else float(produit.get("prix_achat", 0) or 0)
+    prochain = cout_courant(lots, methode, produit.get("prix_achat", 0))
     return {
         "methode": methode,
         "methode_nom": METHODES[methode]["nom"],

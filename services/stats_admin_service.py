@@ -20,9 +20,12 @@ from dateutil.relativedelta import relativedelta
 
 from models.livraison_model import LivraisonModel
 from models.magasin_model import MagasinModel
+from models.client_model import est_nom_client_par_defaut
 from services import compta_service
 from services.rapport_service import _ventes_du_magasin, heure_locale
 from extensions import db
+from utils.heure import maintenant as heure_magasin
+from utils.pays import devise_magasin
 
 PERIODES = (7, 30, 90, 365)
 STATUTS_PAIEMENT = ("payé", "partiellement payé", "non payé")
@@ -103,14 +106,14 @@ def get_vue_ensemble_magasin(magasin_id, jours=30):
     if jours not in PERIODES:
         raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
 
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     aujourd_hui = maintenant.date()
     debut = datetime.combine(aujourd_hui - timedelta(days=jours - 1), time.min)
     p_debut = debut - timedelta(days=jours)
     p_fin = debut - timedelta(microseconds=1)
 
     magasin = MagasinModel.get_magasin_by_id(str(magasin_id)) or {}
-    devise = str(magasin.get("devise") or "XAF").upper()
+    devise = devise_magasin(magasin)
 
     # --- Finances : même calcul que la page Finance -----------------------------
     ctx = compta_service._Contexte(magasin_id, p_debut, maintenant)
@@ -249,7 +252,7 @@ def get_vue_ensemble_magasin(magasin_id, jours=30):
         return c.get("nom") or "Client supprimé"
 
     def est_client_par_defaut(cid):
-        return (infos_clients.get(cid) or {}).get("nom") == "Autres"
+        return est_nom_client_par_defaut((infos_clients.get(cid) or {}).get("nom"))
 
     recentes = sorted(toutes, key=lambda v: v.get("created_at") or datetime.min, reverse=True)[:6]
     infos_recentes = _clients([v.get("client_id") for v in recentes])

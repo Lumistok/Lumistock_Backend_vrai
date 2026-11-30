@@ -17,6 +17,7 @@ from bson import ObjectId
 from extensions import db
 from models.magasin_model import MagasinModel
 from services.rapport_service import _date
+from utils.heure import maintenant as heure_magasin, aware_vers_local
 
 
 class PeriodeVerrouillee(ValueError):
@@ -42,7 +43,7 @@ def verifier_dates(magasin_id, *dates):
         return
     for valeur in dates:
         if isinstance(valeur, datetime) and valeur.tzinfo:
-            valeur = valeur.astimezone().replace(tzinfo=None)
+            valeur = aware_vers_local(valeur)
         d = _date(valeur)
         if d and d <= limite:
             raise PeriodeVerrouillee(message_verrouillage(limite))
@@ -74,7 +75,7 @@ def verrouiller(magasin_id, date):
     plancher = _fin_derniere_cloture(magasin_id)
     if d:
         d = d.replace(hour=23, minute=59, second=59, microsecond=0)
-        if d.date() >= datetime.now().date():
+        if d.date() >= heure_magasin().date():
             raise ValueError("On ne peut verrouiller qu'une période passée (jusqu'à hier au plus tard).")
     if plancher and (not d or d < plancher):
         raise ValueError(f"L'exercice clôturé jusqu'au {plancher:%d/%m/%Y} reste verrouillé : "
@@ -108,7 +109,7 @@ def cloturer(magasin_id, exercice, par=None):
 
     exercice = int(exercice)
     debut, fin = datetime(exercice, 1, 1), datetime(exercice, 12, 31, 23, 59, 59)
-    if fin.date() >= datetime.now().date():
+    if fin.date() >= heure_magasin().date():
         raise ValueError(f"L'exercice {exercice} n'est pas terminé.")
     clotures = _clotures(magasin_id)
     if any(c.get("exercice") == exercice for c in clotures):

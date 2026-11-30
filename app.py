@@ -47,6 +47,8 @@ ROUTES_CAISSIER = (
     "/clients/",
     # Choix des unités vendues d'un article suivi par numéro de série (sans coût).
     "/numeros-serie/disponibles/",
+    # Recherche globale de l'en-tête (limitée à son stock et à ses ventes).
+    "/recherche",
 )
 
 
@@ -128,6 +130,7 @@ def create_app(config=None):
     from routes.contact_routes import contact_bp
     from routes.assistant_routes import assistant_bp
     from routes.support_routes import support_bp
+    from routes.recherche_routes import recherche_bp
     from routes.numeros_serie_routes import numeros_serie_bp
     
     
@@ -160,6 +163,7 @@ def create_app(config=None):
     app.register_blueprint(contact_bp)
     app.register_blueprint(assistant_bp)
     app.register_blueprint(support_bp)
+    app.register_blueprint(recherche_bp)
     app.register_blueprint(numeros_serie_bp)
 
     # Un caissier n'accède qu'à sa caisse : liste blanche de routes, vérifiée

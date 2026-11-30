@@ -16,10 +16,14 @@ class FournisseurModel:
         Crée un nouveau fournisseur.
         """
         # Vérifier si un fournisseur avec le même nom existe déjà dans ce magasin
-        existing = FournisseurModel.get_collection().find_one({
-            "nom": data["nom"],
-            "magasin_id": ObjectId(data["magasin_id"])
-        })
+        from utils.noms import nettoyer_nom
+
+        data["nom"] = nettoyer_nom(data["nom"])
+        if not data["nom"]:
+            return {"error": "Le nom du fournisseur est obligatoire."}, 400
+        # Même magasin seulement (casse et espaces ignorés) : un autre magasin
+        # peut avoir le même fournisseur.
+        existing = FournisseurModel.homonyme(data["magasin_id"], data["nom"])
         if existing:
             return {
                 "error": "Ce fournisseur existe déjà dans ce magasin"
@@ -46,6 +50,17 @@ class FournisseurModel:
             "message": "Fournisseur créé avec succès",
             "fournisseur_id": str(result.inserted_id)
         }
+
+    @staticmethod
+    def homonyme(magasin_id, nom, exclude_id=None):
+        """Fournisseur du magasin portant déjà ce nom (casse et espaces ignorés), ou None."""
+        from utils.noms import cle_nom
+
+        cle = cle_nom(nom)
+        for f in FournisseurModel.get_collection().find({"magasin_id": ObjectId(str(magasin_id))}, {"_id": 1, "nom": 1}):
+            if cle_nom(f.get("nom")) == cle and str(f["_id"]) != str(exclude_id):
+                return f
+        return None
 
     @staticmethod
     def get_all_by_magasin(magasin_id):

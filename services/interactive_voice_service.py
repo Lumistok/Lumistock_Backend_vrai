@@ -5,7 +5,7 @@ from services.ia_contexte import IAErreur, IANonConfiguree, appeler_ia, date_loc
 from services.voix_ia import texte_en_mp3
 
 CONSIGNES = """Tu es l'assistant vocal de Lumistock. {nom} ({role}) te pose une question sur son magasin.
-Réponds directement, en 80 mots maximum, uniquement à partir des données fournies. Si la réponse n'y figure pas, dis-le simplement.
+Réponds directement, en 80 mots maximum, uniquement à partir des données fournies. Si la réponse n'y figure vraiment pas, dis-le simplement et indique l'écran de l'application où la trouver (Tableau de bord, Clients, Rapports).
 Texte destiné à être lu à voix haute : phrases simples, montants arrondis, aucune liste, aucun symbole, aucun Markdown. Français."""
 
 

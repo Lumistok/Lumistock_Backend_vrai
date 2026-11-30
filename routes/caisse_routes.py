@@ -6,6 +6,7 @@ caissier ne voit que ses propres ventes et sessions.
 """
 from datetime import datetime
 
+from bson import ObjectId
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
@@ -17,6 +18,7 @@ from services import caisse_service as caisse
 from services.caisse_service import ErreurCaisse
 from utils.decorators import role_required
 from utils.decorators import permission_requise
+from utils.pays import devise_magasin
 
 caisse_bp = Blueprint("caisse", __name__, url_prefix="/caisse")
 
@@ -26,6 +28,36 @@ def _moi():
     if not user or not user.get("magasin_id"):
         raise ErreurCaisse("Utilisateur non associé à un magasin.", 403)
     return user
+
+
+def _caissiers_suivis(user):
+    """Caissiers que cet utilisateur peut suivre : tous ceux du magasin pour
+    l'admin/manager (None = pas de limite), seulement les siens pour un gérant."""
+    from utils.roles import is_logistics_role
+    if not is_logistics_role(user.get("role")):
+        return None
+    return {str(u["_id"]) for u in UserModel.get_collection().find(
+        {"magasin_id": ObjectId(str(user["magasin_id"])), "role": "caissier", "gerant_id": ObjectId(str(user["_id"]))})}
+
+
+def _boutique(user):
+    """Boutique du gérant d'un caissier rattaché (nom affiché sur l'écran et le ticket)."""
+    return _boutique_du_gerant(caisse.gerant_de(user))
+
+
+def _boutique_du_gerant(gerant_id):
+    """Nom, ville et téléphone de la boutique d'un gérant (None si ce n'est pas un gérant)."""
+    from utils.roles import is_logistics_role
+    if not gerant_id:
+        return None
+    gerant = UserModel.get_user_by_id(str(gerant_id)) or {}
+    if not is_logistics_role(gerant.get("role")):
+        return None
+    b = gerant.get("boutique") if isinstance(gerant.get("boutique"), dict) else {}
+    nom_gerant = f"{gerant.get('first_name', '')} {gerant.get('name', '')}".strip()
+    return {"gerant_id": gerant_id, "gerant": nom_gerant,
+            "nom": b.get("nom") or gerant.get("nom_boutique") or f"Boutique de {nom_gerant}",
+            "ville": b.get("ville"), "telephone": b.get("telephone")}
 
 
 @caisse_bp.errorhandler(ErreurCaisse)
@@ -60,7 +92,7 @@ def _magasin_ticket(magasin):
         # Le profil enregistre numero_immatriculation (RCCM) et numero_fiscal (NIU).
         "niu": _texte(magasin.get("numero_fiscal")) or _texte(magasin.get("niu")),
         "rccm": _texte(magasin.get("numero_immatriculation")) or _texte(magasin.get("rccm")),
-        "devise": str(magasin.get("devise") or "XAF").upper(),
+        "devise": devise_magasin(magasin),
         "logo": f"{request.host_url}uploads/images/{magasin['logo']}" if magasin.get("logo") else None,
     }
 
@@ -89,6 +121,8 @@ def contexte():
         "tva": tva_du_magasin(str(user["magasin_id"])),
         "client_de_passage_id": caisse.client_de_passage_id(user["magasin_id"]),
         "session": caisse.serialiser_session(session) if session else None,
+        # Caissier d'un gérant : il vend le stock de cette boutique.
+        "boutique": _boutique(user),
     }), 200
 
 
@@ -103,7 +137,8 @@ def catalogue():
     responses:
       200: {description: Catalogue}
     """
-    return jsonify(caisse.catalogue(_moi()["magasin_id"])), 200
+    user = _moi()
+    return jsonify(caisse.catalogue(user["magasin_id"], caisse.gerant_de(user) if user.get("role") == "caissier" else None)), 200
 
 
 # --------------------------------------------------------------------------- clients
@@ -232,7 +267,7 @@ def ma_vente(vente_id):
 
 @caisse_bp.route("/tickets/<vente_id>", methods=["GET"])
 @jwt_required()
-@role_required("admin", "manager")
+@role_required("admin", "manager", "livreur")
 def ticket_vente(vente_id):
     """
     Ticket de caisse (80 mm) d'une vente du magasin, pour l'admin et le manager.
@@ -251,8 +286,13 @@ def ticket_vente(vente_id):
     vente = LivraisonModel.get_collection().find_one({"_id": vente_oid}) if vente_oid else None
     if not vente or str(vente.get("magasin_id")) != str(user["magasin_id"]):
         return jsonify({"error": "Vente introuvable."}), 404
+    from utils.roles import is_logistics_role
+    # Gérant : seulement les ventes de sa boutique (les siennes et celles de ses caissiers).
+    if is_logistics_role(user.get("role")) and str(vente.get("livreur_id")) != str(user["_id"]):
+        return jsonify({"error": "Vente introuvable."}), 404
     magasin = MagasinModel.get_magasin_by_id(str(user["magasin_id"])) or {}
-    return jsonify({"vente": caisse.serialiser_vente(vente), "magasin": _magasin_ticket(magasin)}), 200
+    return jsonify({"vente": caisse.serialiser_vente(vente), "magasin": _magasin_ticket(magasin),
+                    "boutique": _boutique_du_gerant(vente.get("livreur_id"))}), 200
 
 
 @caisse_bp.route("/ventes/<vente_id>/paiement", methods=["POST"])
@@ -295,12 +335,13 @@ def statistiques():
     ---
     tags: [Caisse]
     parameters:
-      - {in: query, name: periode, type: string, enum: [jour, semaine, mois, personnalisee]}
+      - {in: query, name: periode, type: string, enum: [jour, semaine, mois, annee, personnalisee]}
+      - {in: query, name: annee, type: integer, description: "Année affichée (periode=annee)"}
     responses:
       200: {description: Statistiques}
     """
     a = request.args
-    return jsonify(caisse.statistiques(_moi(), a.get("periode", "jour"), a.get("debut"), a.get("fin"))), 200
+    return jsonify(caisse.statistiques(_moi(), a.get("periode", "jour"), a.get("debut"), a.get("fin"), a.get("annee"))), 200
 
 
 # --------------------------------------------------------------------------- session du caissier
@@ -357,7 +398,7 @@ def fermer():
 # --------------------------------------------------------------------------- historique des sessions
 @caisse_bp.route("/sessions", methods=["GET"])
 @jwt_required()
-@role_required("caissier", "admin", "manager")
+@role_required("caissier", "admin", "manager", "livreur")
 def sessions():
     """
     Sessions de caisse : les siennes pour un caissier, toutes celles du magasin pour l'admin/manager.
@@ -376,11 +417,17 @@ def sessions():
     user = _moi()
     a = request.args
     caissier_id = str(user["_id"]) if user["role"] == "caissier" else a.get("caissier_id") or None
+    suivis = _caissiers_suivis(user)
+    if suivis is not None and caissier_id and caissier_id not in suivis:
+        raise ErreurCaisse("Caissier introuvable.", 404)
     debut = fin = None
     if a.get("debut") or a.get("fin"):
         debut, fin = periode(a.get("debut"), a.get("fin"))
         debut, fin = caisse._vers_utc(debut), caisse._vers_utc(fin)
     liste = CaisseSessionModel.lister(user["magasin_id"], caissier_id, a.get("statut"), debut, fin)
+    if suivis is not None:
+        # Gérant : seulement les caisses de SES caissiers.
+        liste = [s for s in liste if str(s.get("caissier_id")) in suivis]
     noms = {}
     donnees = [caisse.serialiser_session(s, avec_resume=True, noms=noms) for s in liste]
     fermees = [s for s in donnees if s["statut"] == "fermee"]
@@ -397,7 +444,7 @@ def sessions():
 
 @caisse_bp.route("/sessions/<session_id>", methods=["GET"])
 @jwt_required()
-@role_required("caissier", "admin", "manager")
+@role_required("caissier", "admin", "manager", "livreur")
 def session_detail(session_id):
     """
     Détail d'une session (opérations comprises).
@@ -409,14 +456,16 @@ def session_detail(session_id):
     """
     user = _moi()
     session = CaisseSessionModel.get(session_id, user["magasin_id"])
-    if not session or (user["role"] == "caissier" and str(session["caissier_id"]) != str(user["_id"])):
+    suivis = _caissiers_suivis(user)
+    if (not session or (user["role"] == "caissier" and str(session["caissier_id"]) != str(user["_id"]))
+            or (suivis is not None and str(session["caissier_id"]) not in suivis)):
         raise ErreurCaisse("Session introuvable.", 404)
     return jsonify({"session": caisse.serialiser_session(session)}), 200
 
 
 @caisse_bp.route("/sessions/<session_id>/fermer", methods=["POST"])
 @jwt_required()
-@role_required("admin", "manager")
+@role_required("admin", "manager", "livreur")
 def fermer_pour_caissier(session_id):
     """
     Ferme la caisse d'un caissier (oubli, absence) : montant compté et motif obligatoires.
@@ -427,7 +476,8 @@ def fermer_pour_caissier(session_id):
     """
     user = _moi()
     session = CaisseSessionModel.get(session_id, user["magasin_id"])
-    if not session:
+    suivis = _caissiers_suivis(user)
+    if not session or (suivis is not None and str(session["caissier_id"]) not in suivis):
         raise ErreurCaisse("Session introuvable.", 404)
     data = request.get_json(silent=True) or {}
     ferme = caisse.fermer_session(session, user, data.get("montant_compte"), data.get("note"))
@@ -437,7 +487,7 @@ def fermer_pour_caissier(session_id):
 # --------------------------------------------------------------------------- réglages et équipe
 @caisse_bp.route("/parametres", methods=["GET"])
 @jwt_required()
-@role_required("admin", "manager", "caissier")
+@role_required("admin", "manager", "caissier", "livreur")
 def lire_parametres():
     """
     Paramètres de caisse du magasin.
@@ -467,7 +517,7 @@ def modifier_parametres():
 
 @caisse_bp.route("/caissiers", methods=["GET"])
 @jwt_required()
-@role_required("admin", "manager")
+@role_required("admin", "manager", "livreur")
 def caissiers():
     """
     Caissiers du magasin : caisse ouverte ou non, chiffres du jour, limite de la licence.
@@ -480,8 +530,13 @@ def caissiers():
 
     user = _moi()
     magasin = MagasinModel.get_magasin_by_id(str(user["magasin_id"])) or {}
-    liste = caisse.caissiers_du_magasin(user["magasin_id"])
-    return jsonify({"caissiers": liste, "limite": max_caissiers(magasin), "utilises": len(liste)}), 200
+    from utils.roles import is_logistics_role
+    # Gérant : ses caissiers seulement (la licence du magasin reste la limite).
+    gerant = is_logistics_role(user.get("role"))
+    liste = caisse.caissiers_du_magasin(user["magasin_id"], gerant_id=user["_id"] if gerant else None)
+    # La licence compte tous les caissiers du magasin, ceux des gérants compris.
+    utilises = UserModel.count_users_by_role(user["magasin_id"], "caissier") if gerant else len(liste)
+    return jsonify({"caissiers": liste, "limite": max_caissiers(magasin), "utilises": utilises}), 200
 
 
 # --------------------------------------------------------------------------- écrans de vente partagés avec l'admin
@@ -489,7 +544,7 @@ def caissiers():
 # ventes, choix des produits, vente finale). Ces routes renvoient exactement
 # les mêmes réponses que leurs équivalents admin, limitées à SES ventes et
 # sans prix d'achat ni coût de revient.
-_CHAMPS_INTERDITS = {"prix_achat", "dernier_prix_achat", "cout_achat_total", "lots_consommes",
+_CHAMPS_INTERDITS = {"prix_achat", "dernier_prix_achat", "cout_achat_total", "lots_consommes", "cout_achat_actuel",
                      "methode_valorisation", "lots", "mouvements_stock"}
 
 
@@ -514,7 +569,17 @@ def stock_par_categorie():
     """
     from services.produit_service import get_stock_par_categorie_total
 
-    return jsonify(_sans_couts(get_stock_par_categorie_total({"magasin_id": str(_moi()["magasin_id"])}))), 200
+    user = _moi()
+    gerant_id = caisse.gerant_de(user)
+    if gerant_id:
+        # Caissier d'un gérant : le stock de la boutique du gérant.
+        from services.stock_livreur_service import get_stock_par_categorie_pour_livreur
+        categories = get_stock_par_categorie_pour_livreur(gerant_id)
+        for c in categories:
+            for p in c.get("produits", []):
+                p["quantite_magasin"] = p.get("quantite_livreur", 0)
+        return jsonify(_sans_couts(categories)), 200
+    return jsonify(_sans_couts(get_stock_par_categorie_total({"magasin_id": str(user["magasin_id"])}))), 200
 
 
 @caisse_bp.route("/code-barre/<code>", methods=["GET"])
@@ -531,7 +596,12 @@ def produit_par_code_barre(code):
     """
     from services.produit_service import get_produit_by_barcode_service
 
-    resultat, statut = get_produit_by_barcode_service(code, str(_moi()["magasin_id"]))
+    user = _moi()
+    resultat, statut = get_produit_by_barcode_service(code, str(user["magasin_id"]))
+    gerant_id = caisse.gerant_de(user)
+    if gerant_id and statut == 200 and isinstance(resultat, dict):
+        from models.stock_livreur_model import StockLivreurModel
+        resultat["quantite"] = StockLivreurModel.get_produit_quantite(gerant_id, resultat["_id"])
     return jsonify(_sans_couts(resultat)), statut
 
 
@@ -549,7 +619,7 @@ def mes_livraisons():
     from services.livraison_service import get_livraison_managers
 
     user = _moi()
-    resultat, statut = get_livraison_managers(str(user["magasin_id"]), vendeur_id=str(user["_id"]))
+    resultat, statut = get_livraison_managers(str(user["magasin_id"]), caissier_id=str(user["_id"]))
     if statut == 200:
         # Fin du délai d'annulation par le caissier (null une fois dépassé).
         maintenant = datetime.utcnow()

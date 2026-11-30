@@ -10,6 +10,7 @@ from datetime import datetime
 from bson import ObjectId
 
 from extensions import db
+from utils.heure import maintenant as heure_magasin
 
 TYPES = {
     "apport_capital": "Apport en capital",
@@ -93,7 +94,7 @@ def creer(magasin_id, data, par=None):
     montant, interets = round(_num(data.get("montant")), 2), round(_num(data.get("interets")), 2)
     if montant < 0 or interets < 0 or montant + interets <= 0:
         raise ValueError("Indiquez un montant positif.")
-    quand = _date(data.get("date")) or datetime.now()
+    quand = _date(data.get("date")) or heure_magasin()
     verifier_dates(magasin_id, quand)
     document = {
         "magasin_id": ObjectId(str(magasin_id)), "type": type_, "montant": montant,

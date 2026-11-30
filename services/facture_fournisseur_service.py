@@ -23,6 +23,7 @@ from models.produit_model import ProduitModel
 from services import numeros_serie_service
 from services.cloture_service import verifier_dates
 from services.rapport_service import _arrondi, _date, _num
+from utils.heure import maintenant as heure_magasin
 
 
 def collection():
@@ -55,7 +56,7 @@ def lister(magasin_id):
 
 
 def serialiser(f):
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     echeance = _date(f.get("date_echeance"))
     ttc, paye, net = _num(f.get("montant_ttc")), _num(f.get("montant_paye")), _net(f)
     statut = _statut(net, paye)
@@ -95,7 +96,7 @@ def creer(magasin_id, data, admin_id=None):
     """Crée la facture et fait entrer les articles en stock."""
     from services.produit_service import approvisionner_produit_service
 
-    date_facture = _date(data.get("date_facture")) or datetime.now()
+    date_facture = _date(data.get("date_facture")) or heure_magasin()
     verifier_dates(magasin_id, date_facture)
     lignes_demandees = data.get("lignes") or []
     if not lignes_demandees:
@@ -189,7 +190,7 @@ def payer(facture_id, magasin_id, data, par=None):
         reste = round(net - paye_avant, 2)
         if montant > reste + 0.004:
             raise ValueError(f"Le règlement dépasse le reste à payer ({max(reste, 0):g}).")
-    date = _date(data.get("date")) or datetime.now()
+    date = _date(data.get("date")) or heure_magasin()
     verifier_dates(magasin_id, date)
     paiement = {"id": ObjectId().__str__(), "date": date, "montant": montant,
                 "mode": data.get("mode") or "cash", "reference": data.get("reference") or "", "par": par}
@@ -257,7 +258,7 @@ def avoir(facture_id, magasin_id, data, par=None):
     facture = get_for_magasin(facture_id, magasin_id)
     if not facture:
         return None
-    date = datetime.now()
+    date = heure_magasin()
     verifier_dates(magasin_id, date)
     factures_lignes = {l["produit_id"]: l for l in facture.get("lignes") or []}
     deja = {}

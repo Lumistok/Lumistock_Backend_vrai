@@ -241,13 +241,35 @@ def test_activer_sur_un_article_existant(client, m):
     _activer(client, m)
     pid = _creer(client, m, numeros=(), suivi=False, quantite=2).get_json()["produit_id"]
     import json
-    r = client.put(f"/produits/{pid}", data={"suivi_serie": "true", "numeros_serie": json.dumps(["X1"])},
+    # Quantité envoyée incohérente avec les numéros : refusée.
+    r = client.put(f"/produits/{pid}", data={"suivi_serie": "true", "quantite": "2", "numeros_serie": json.dumps(["X1"])},
                    headers=_h(m), content_type="multipart/form-data")
-    assert r.status_code == 400  # 2 unités en stock, 1 numéro
-    r = client.put(f"/produits/{pid}", data={"suivi_serie": "true", "numeros_serie": json.dumps(["X1", "X2"])},
+    assert r.status_code == 400 and _etat(client, pid) == {} and _stock(client, pid) == 2
+    # Article créé avec un simple nombre (2) : on active le suivi avec 4 numéros,
+    # le stock devient 4 (un numéro = une unité, comme un inventaire).
+    r = client.put(f"/produits/{pid}", data={"suivi_serie": "true", "quantite": "4",
+                                             "numeros_serie": json.dumps(["X1", "X2", "X3", "X4"])},
                    headers=_h(m), content_type="multipart/form-data")
     assert r.status_code == 200, r.get_json()
-    assert _etat(client, pid) == {"X1": "en_stock", "X2": "en_stock"}
+    assert _etat(client, pid) == {n: "en_stock" for n in ("X1", "X2", "X3", "X4")} and _stock(client, pid) == 4
+
+
+def test_ajouter_des_numeros_en_modification(client, m):
+    import json
+    pid = _machine(client, m)  # SN1, SN2, SN3
+    r = client.put(f"/produits/{pid}", data={"suivi_serie": "true", "quantite": "5",
+                                             "numeros_serie": json.dumps(["SN4", "SN5"])},
+                   headers=_h(m), content_type="multipart/form-data")
+    assert r.status_code == 200, r.get_json()
+    assert _stock(client, pid) == 5 and len(_etat(client, pid)) == 5
+    # Un numéro déjà connu (même casse différente) est refusé, rien ne change.
+    r = client.put(f"/produits/{pid}", data={"suivi_serie": "true", "numeros_serie": json.dumps(["sn1", "SN6"])},
+                   headers=_h(m), content_type="multipart/form-data")
+    assert r.status_code == 409 and _stock(client, pid) == 5 and "SN6" not in _etat(client, pid)
+    # Modifier seulement le prix d'un article suivi ne touche pas au stock.
+    r = client.put(f"/produits/{pid}", data={"prix": "1200", "quantite": "5", "suivi_serie": "true"},
+                   headers=_h(m), content_type="multipart/form-data")
+    assert r.status_code == 200 and _stock(client, pid) == 5
 
 
 # --------------------------------------------------------------------- rapports

@@ -163,3 +163,50 @@ def test_retour_d_une_bouteille_d_une_palette_sans_centimes(client, m):
     assert r.get_json()["montant_a_rembourser"] == 283
     vente = _vente(client, vid)
     assert vente["montant_total"] == 1417 and vente["montant_paye"] == 1417 and vente["retour"] == 283
+
+
+def _vendre_au_prix(client, m, pid, cid, n, prix):
+    return client.post("/admin_or_manager/livraisons", json={"produits": [
+        {"produit_id": pid, "conditionnement_id": cid, "quantite_conditionnement": n, "prix_conditionnement": prix}],
+        "client_id": _client_enregistre(client, m),
+        "statut_paiement": "non payé", "montant_paye": 0}, headers=_h(m))
+
+
+def test_prix_du_conditionnement_negocie_pour_une_vente(client, m):
+    """Une palette vendue 1 500 à un client et 1 700 à un autre : le prix du
+    conditionnement se change pour la vente, jamais sous le prix d'achat."""
+    pid = _creer(client, m, [{"nom": "Pack", "facteur": 3, "prix_conditionnement": 270}]).get_json()["produit_id"]
+    pack = str(_article(client, pid)["conditionnements"][0]["_id"])
+
+    r = _vendre_au_prix(client, m, pid, pack, 2, 300)
+    assert r.status_code == 201, r.get_json()
+    vente = _vente(client, r.get_json()["livraison_id"])
+    assert round(vente["montant_total"], 2) == 600
+    assert vente["produits"][0]["quantite"] == 6 and vente["produits"][0]["conditionnement_nom"] == "Pack"
+
+    r = _vendre_au_prix(client, m, pid, pack, 1, 250)  # remise, au-dessus du coût (3 × 80 = 240)
+    assert r.status_code == 201, r.get_json()
+    assert round(_vente(client, r.get_json()["livraison_id"])["montant_total"], 2) == 250
+
+    for prix in (230, 0, -5, "abc"):
+        r = _vendre_au_prix(client, m, pid, pack, 1, prix)
+        assert r.status_code == 400, (prix, r.get_json())
+    # La fiche n'a pas bougé.
+    assert _article(client, pid)["conditionnements"][0]["prix_conditionnement"] == 270
+
+
+def test_prix_negocie_change_en_modification(client, m):
+    pid = _creer(client, m, [{"nom": "Pack", "facteur": 3, "prix_conditionnement": 270}]).get_json()["produit_id"]
+    pack = str(_article(client, pid)["conditionnements"][0]["_id"])
+    vid = _vendre_au_prix(client, m, pid, pack, 2, 300).get_json()["livraison_id"]
+    # Sans prix envoyé : le prix négocié de la vente est gardé.
+    r = client.put(f"/admin_or_manager/livraisons/{vid}", json={"produits": [
+        {"produit_id": pid, "conditionnement_id": pack, "quantite_conditionnement": 3}]}, headers=_h(m))
+    assert r.status_code == 200, r.get_json()
+    assert round(_vente(client, vid)["montant_total"], 2) == 900
+    # Nouveau prix envoyé : il remplace l'ancien.
+    r = client.put(f"/admin_or_manager/livraisons/{vid}", json={"produits": [
+        {"produit_id": pid, "conditionnement_id": pack, "quantite_conditionnement": 3, "prix_conditionnement": 280}]},
+        headers=_h(m))
+    assert r.status_code == 200, r.get_json()
+    assert round(_vente(client, vid)["montant_total"], 2) == 840

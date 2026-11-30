@@ -81,6 +81,14 @@ def _preparer_nouveau_magasin(data):
     optionnels = _store_optional_data(data)
     magasin_data.update({k: v.strip() if isinstance(v, str) else v for k, v in optionnels.items()})
     _validate_store_phone(magasin_data.get("country_code"), magasin_data.get("telephone"))
+    # Monnaie et fuseau horaire déduits du pays quand le formulaire ne les donne pas
+    # (sinon un magasin en France calculerait en francs CFA, à l'heure de Douala).
+    from utils.pays import code_pays, devise_du_pays, fuseau_du_pays
+    pays_iso = code_pays(magasin_data)
+    if not magasin_data.get("devise") and devise_du_pays(pays_iso):
+        magasin_data["devise"] = devise_du_pays(pays_iso)
+    if not magasin_data.get("fuseau_horaire") and fuseau_du_pays(pays_iso):
+        magasin_data["fuseau_horaire"] = fuseau_du_pays(pays_iso)
 
     admin_data = {
         "name": _texte(data, "admin_name"),
@@ -328,6 +336,14 @@ def update_magasin_service(magasin_id, data, user_role, logo_file=None):
             _validate_store_phone(data["country_code"], current_store["telephone"])
     except ValueError as error:
         return {"message": str(error), "errors": {"telephone": [str(error)]}, "status": 400}
+
+    # Changement de pays sans fuseau choisi : le fuseau suit le pays.
+    nouveau_pays = str(data.get("country_code") or "").upper()
+    if nouveau_pays and nouveau_pays != str(current_store.get("country_code") or "").upper() \
+            and not data.get("fuseau_horaire"):
+        from utils.pays import fuseau_du_pays
+        if fuseau_du_pays(nouveau_pays):
+            data["fuseau_horaire"] = fuseau_du_pays(nouveau_pays)
 
     if logo_file:
         try:

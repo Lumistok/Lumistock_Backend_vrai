@@ -26,11 +26,14 @@ from dateutil.relativedelta import relativedelta
 
 from extensions import db
 from models.magasin_model import MagasinModel
+from models.client_model import est_nom_client_par_defaut
 from services import compta_service
 from services.rapport_service import _norm, _ventes_du_magasin, famille_mouvement, heure_locale
 from services.stats_admin_service import (
     PERIODES, _debut_periode, _granularite, _suivante, _variation,
 )
+from utils.heure import maintenant as heure_magasin
+from utils.pays import devise_magasin
 
 SEUIL_DORMANT = 60  # jours sans vente : produit « qui dort »
 SEUIL_INACTIF = 60  # jours sans achat : client « à relancer »
@@ -57,7 +60,7 @@ class _Periode:
         if jours not in PERIODES:
             raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
         self.jours = jours
-        self.maintenant = datetime.now()
+        self.maintenant = heure_magasin()
         self.aujourd_hui = self.maintenant.date()
         self.debut = datetime.combine(self.aujourd_hui - timedelta(days=jours - 1), time.min)
         self.p_debut = self.debut - timedelta(days=jours)
@@ -86,7 +89,7 @@ class _Periode:
 
 
 def _devise(magasin_id):
-    return str((MagasinModel.get_magasin_by_id(str(magasin_id)) or {}).get("devise") or "XAF").upper()
+    return devise_magasin(MagasinModel.get_magasin_by_id(str(magasin_id)) or {})
 
 
 def _oid(valeur):
@@ -396,7 +399,7 @@ def onglet_clients(magasin_id, jours=30):
     per = _Periode(jours)
     devise = _devise(magasin_id)
     clients = {str(c["_id"]): c for c in db.tables.clients.find({"magasin_id": ObjectId(magasin_id)}) if c.get("deleted_at") is None}
-    passage = {cid for cid, c in clients.items() if c.get("nom") == "Autres"}
+    passage = {cid for cid, c in clients.items() if est_nom_client_par_defaut(c.get("nom"))}
     toutes = [v for v in db.tables.livraisons.find({"magasin_id": ObjectId(magasin_id)}) if v.get("deleted_at") is None]
 
     premiere, derniere = {}, {}

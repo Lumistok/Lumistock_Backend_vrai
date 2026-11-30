@@ -69,7 +69,20 @@ def valider_lignes_vente(produits):
         if "conditionnement_id" in ligne and "quantite_conditionnement" in ligne:
             if _entier_positif(ligne.get("quantite_conditionnement")) is None:
                 return f"Quantité invalide pour « {nom} » : un nombre entier supérieur à 0 est attendu.", 400
-            # Le prix d'un conditionnement est celui fixé sur la fiche produit.
+            # Prix du conditionnement : celui de la fiche, sauf prix négocié pour
+            # cette vente (une palette vendue 1 500 à l'un, 1 700 à l'autre).
+            if ligne.get("prix_conditionnement") is None:
+                continue
+            prix = _nombre(ligne.get("prix_conditionnement"))
+            if prix is None or prix <= 0:
+                return f"Prix du conditionnement invalide pour « {nom} » : il doit être supérieur à 0.", 400
+            conditionnement = ProduitModel.get_conditionnement_by_id(str(produit_id), ligne["conditionnement_id"])
+            facteur = int((conditionnement or {}).get("facteur") or ligne.get("facteur") or 1)
+            prix_achat = _nombre(produit.get("prix_achat")) or 0
+            if prix_achat > 0 and round(prix, 6) < round(prix_achat * facteur, 6):
+                nom_cond = (conditionnement or {}).get("nom") or "conditionnement"
+                return (f"Prix refusé pour « {nom} » ({nom_cond}) : il est inférieur au prix d'achat "
+                        f"des {facteur} unités qu'il contient."), 400
             continue
 
         if _entier_positif(ligne.get("quantite")) is None:
@@ -85,6 +98,16 @@ def valider_lignes_vente(produits):
             # Le montant n'est pas affiché : le gérant ne voit pas les prix d'achat.
             return f"Prix de vente refusé pour « {nom} » : il est inférieur au prix d'achat de l'article.", 400
     return None
+
+
+def prix_conditionnement_saisi(ligne, prix_impose=False):
+    """Prix négocié d'un conditionnement pour cette vente, ou None (prix de la
+    fiche). Ignoré quand le prix est imposé (caissier). Déjà validé par
+    ``valider_lignes_vente``."""
+    if prix_impose:
+        return None
+    prix = _nombre(ligne.get("prix_conditionnement"))
+    return prix if prix is not None and prix > 0 else None
 
 
 def quantites_par_produit(lignes):

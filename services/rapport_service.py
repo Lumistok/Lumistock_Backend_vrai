@@ -23,6 +23,7 @@ from models.client_model import ClientModel
 from models.livraison_model import LivraisonModel
 from models.produit_model import ProduitModel
 from models.user_model import UserModel
+from utils.heure import maintenant as heure_magasin, vers_local as _vers_local_magasin
 
 STATUTS = {"payé": "paye", "partiellement payé": "partiel", "non payé": "non_paye"}
 MODES = {
@@ -66,7 +67,7 @@ def heure_locale(valeur):
     stock, créations) ramené à l'heure locale du magasin : une vente faite à
     0 h 30 appartient à ce jour-là, pas à la veille."""
     d = _date(valeur)
-    return d.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None) if d else None
+    return _vers_local_magasin(d) if d else None
 
 
 UN_JOUR = timedelta(days=1)
@@ -95,7 +96,7 @@ def facture(livraison_id):
 
 def periode(debut=None, fin=None, defaut="mois"):
     """(début, fin inclusive à 23:59:59) ; par défaut le mois en cours."""
-    aujourd_hui = datetime.now()
+    aujourd_hui = heure_magasin()
     d = _date(debut) if debut else None
     f = _date(fin) if fin else None
     if not d:
@@ -156,7 +157,8 @@ def rapport_ventes(magasin_id, debut, fin, filtres=None, livreur_id=None):
 
     for l in _ventes_du_magasin(magasin_id, debut, fin, livreur_id):
         client = noms.client(l.get("client_id"))
-        vendeur_id = str(l.get("livreur_id") or l.get("manager_id") or "")
+        # Vente d'une caissière d'un gérant : c'est elle le vendeur (le stock est celui du gérant).
+        vendeur_id = str(l.get("caissier_id") or l.get("livreur_id") or l.get("manager_id") or "")
         vendeur = noms.utilisateur(vendeur_id) or "—"
         lignes, cout = [], 0.0
         for p in l.get("produits", []) or []:
@@ -499,7 +501,7 @@ def rapport_stock_annuel(magasin_id, annee, filtres=None):
     """
     filtres = filtres or {}
     debut, fin = datetime(annee, 1, 1), datetime(annee, 12, 31, 23, 59, 59)
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     categories = {}
     try:
         from models.categorie_model import CategorieModel
@@ -667,7 +669,7 @@ def rapport_inventaire(magasin_id, filtres=None):
         l["doublon"] = noms[_norm(l["produit"])] > 1
     doublons = sorted({l["produit"] for l in lignes if l["doublon"]}, key=_norm)
     return {
-        "date": datetime.now().isoformat(),
+        "date": heure_magasin().isoformat(),
         "categories": sorted(({"id": k, "nom": v} for k, v in categories.items()), key=lambda c: _norm(c["nom"])),
         "totaux": {
             "produits": len(lignes),

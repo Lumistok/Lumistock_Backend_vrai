@@ -5,33 +5,40 @@ from datetime import datetime
 #                                                          |
 # Exportations des données du manager sous format excel    |
 #__________________________________________________________|
+
+def _date_export(valeur):
+    """Date lisible « AAAA-MM-JJ HH:MM » : la liste des clients donne une date
+    ISO en texte (avec « Z »), d'autres appels un objet datetime."""
+    if not valeur:
+        return ""
+    if hasattr(valeur, "strftime"):
+        return valeur.strftime("%Y-%m-%d %H:%M")
+    texte = str(valeur).replace("T", " ")
+    return texte[:16]
+
 def export_produits_to_excel(produits):
+    """Articles au format du fichier d'import (mêmes en-têtes, même ordre) : un
+    export se corrige puis se ré-importe dans un autre magasin. « État » et
+    « Date de création » sont ajoutés en fin de ligne et ignorés à l'import."""
+    from bson import ObjectId
+    from extensions import db
+    from services.import_files_services import COLONNES_EXPORT_SEULEMENT, COLONNES_IMPORT, _entetes, valeurs_export
+
+    magasins = {str(p.get("magasin_id")) for p in produits if p.get("magasin_id")}
+    fournisseurs = {}
+    for magasin_id in magasins:
+        if ObjectId.is_valid(magasin_id):
+            for f in db.tables.fournisseurs.find({"magasin_id": ObjectId(magasin_id)}, {"nom": 1}):
+                fournisseurs[str(f["_id"])] = f.get("nom")
+
     wb = Workbook()
     ws = wb.active
     ws.title = "Articles"
-
-    # En-têtes
-    headers = [
-        "Nom", "Description", "Prix", "Coût d'achat", "Unité", "Quantité",
-        "État", "Catégorie", "Image", "Date de création"
-    ]
-    ws.append(headers)
-
+    _entetes(ws, [e for e, *_ in COLONNES_IMPORT] + COLONNES_EXPORT_SEULEMENT,
+             [e for e, _, o, *_ in COLONNES_IMPORT if o])
     for p in produits:
-        ws.append([
-            p.get("nom"),
-            p.get("description"),
-            p.get("prix"),
-            p.get("prix_achat"),
-            p.get("unite"),
-            p.get("quantite"),
-            p.get("etat"),
-            p.get("categorie_nom"),
-            p.get("image_url"),
-            p.get("created_at").strftime("%Y-%m-%d %H:%M") if p.get("created_at") else ""
-        ])
+        ws.append(valeurs_export(p, fournisseurs))
 
-    # Sauvegarde dans un fichier en mémoire
     file_stream = io.BytesIO()
     wb.save(file_stream)
     file_stream.seek(0)
@@ -61,7 +68,7 @@ def export_clients_to_excel(clients):
             c.get("nombre_livraisons", 0),
             c.get("montant_total", 0),
             f"{c.get('created_by_name', '')} {c.get('created_by_first_name', '')}",
-            c.get("created_at").strftime("%Y-%m-%d %H:%M") if c.get("created_at") else ""
+            _date_export(c.get("created_at")),
         ])
 
     file_stream = io.BytesIO()

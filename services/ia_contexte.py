@@ -16,6 +16,7 @@ Deux responsabilités :
 """
 
 import logging
+import re
 import os
 import time as horloge
 from datetime import datetime, timedelta
@@ -24,6 +25,8 @@ from bson import ObjectId
 
 from extensions import db
 from services.rapport_service import heure_locale
+from utils.heure import maintenant as heure_magasin
+from utils.pays import devise_magasin
 
 journal = logging.getLogger(__name__)
 
@@ -90,18 +93,40 @@ def client_ia():
     return Groq(api_key=cle, timeout=DELAI_REPONSE, max_retries=1)
 
 
+_RAISONNEMENT = re.compile(r"<think>.*?(</think>|$)", re.S | re.I)
+
+
+def _texte_reponse(reponse):
+    """Texte de la réponse, sans le raisonnement que certains modèles (qwen3)
+    écrivent entre balises <think> dans le contenu."""
+    return _RAISONNEMENT.sub("", reponse.choices[0].message.content or "").strip()
+
+
 def appeler_ia(messages, temperature=0.4, max_tokens=1200):
-    """Envoie la conversation au modèle et renvoie le texte de la réponse."""
+    """Envoie la conversation au modèle et renvoie le texte de la réponse.
+
+    Une réponse coupée par la limite de jetons (fin « length ») est redemandée
+    une fois avec deux fois plus de place : avant, la fin de l'analyse
+    (sections entières) disparaissait sans avertissement.
+    """
     global _modele_actif
     client = client_ia()
     if client is None:
         raise IANonConfiguree()
     derniere_erreur = None
     for nom_modele in _modeles_a_essayer():
+        texte, limite = "", max_tokens
         try:
-            reponse = client.chat.completions.create(
-                model=nom_modele, messages=messages, temperature=temperature, **_options(nom_modele, max_tokens),
-            )
+            for essai in range(2):
+                reponse = client.chat.completions.create(
+                    model=nom_modele, messages=messages, temperature=temperature, **_options(nom_modele, limite),
+                )
+                fin = getattr(reponse.choices[0], "finish_reason", None)
+                texte = _texte_reponse(reponse) or texte
+                if fin != "length":
+                    break
+                journal.warning("Réponse coupée du modèle « %s » (%s jetons), nouvel essai plus long.", nom_modele, limite)
+                limite *= 2
         except Exception as exc:  # erreurs réseau, quota, clé refusée, demande trop longue…
             derniere_erreur = exc
             if getattr(exc, "status_code", None) == 404 or "model_not_found" in str(exc):
@@ -109,9 +134,8 @@ def appeler_ia(messages, temperature=0.4, max_tokens=1200):
                 continue
             journal.exception("Appel à l'IA impossible : %s", exc)
             raise IAErreur() from exc
-        texte = (reponse.choices[0].message.content or "").strip()
         if not texte:
-            journal.error("Réponse vide du modèle « %s » (fin : %s).", nom_modele, reponse.choices[0].finish_reason)
+            journal.error("Réponse vide du modèle « %s ».", nom_modele)
             raise IAErreur()
         if nom_modele != _modele_actif:
             _modele_actif = nom_modele
@@ -143,6 +167,37 @@ def vider_cache():
     _cache_faits.clear()
 
 
+def _classement_clients(ventes, limite=8):
+    """Clients classés par chiffre d'affaires HT (ventes annulées et « Client divers » exclus).
+
+    Renvoie deux listes : sur les 30 derniers jours et depuis la première vente.
+    """
+    from models.client_model import est_nom_client_par_defaut
+
+    ventes = [v for v in ventes if v.get("deleted_at") is None and v.get("client_id")]
+    ids = {v["client_id"] for v in ventes}
+    noms = {str(c["_id"]): c.get("nom") or "Client" for c in db.tables.clients.find({"_id": {"$in": list(ids)}})
+            if not est_nom_client_par_defaut(c.get("nom"))} if ids else {}
+    depuis = datetime.utcnow() - timedelta(days=30)
+
+    def classer(selection):
+        cumul = {}
+        for v in selection:
+            cid = str(v["client_id"])
+            if cid not in noms:
+                continue
+            ht = _num(v.get("montant_produits")) if v.get("montant_produits") is not None else _num(v.get("montant_total"))
+            c = cumul.setdefault(cid, {"nom": noms[cid], "ca": 0.0, "ventes": 0, "reste": 0.0})
+            c["ca"] += ht
+            c["ventes"] += 1
+            c["reste"] += max(_num(v.get("montant_total")) - _num(v.get("montant_paye")), 0)
+        return [{**c, "ca": round(c["ca"], 2), "reste": round(c["reste"], 2)}
+                for c in sorted(cumul.values(), key=lambda x: x["ca"], reverse=True)[:limite]]
+
+    recentes = [v for v in ventes if (v.get("created_at") or datetime.min) >= depuis]
+    return classer(recentes), classer(ventes)
+
+
 def faits_magasin(magasin_id, jours=30):
     """Chiffres clés d'un magasin pour l'admin ou le manager (30 derniers jours)."""
     return _cache(("magasin", str(magasin_id), jours), lambda: _calculer_faits_magasin(str(magasin_id), jours))
@@ -166,6 +221,10 @@ def _calculer_faits_magasin(magasin_id, jours):
     catalogue_a_perte.sort(key=lambda x: x["prix_achat"] - x["prix_vente"], reverse=True)
 
     produits_vendus = ventes["produits"]
+    clients_periode, clients_toujours = _classement_clients(
+        list(db.tables.livraisons.find({"magasin_id": ObjectId(magasin_id)})))
+    nb_clients = sum(1 for c in db.tables.clients.find({"magasin_id": ObjectId(magasin_id)}, {"nom": 1, "deleted_at": 1})
+                     if c.get("deleted_at") is None)
     return {
         "magasin": vue["magasin"]["denomination"],
         "devise": vue["magasin"]["devise"],
@@ -188,6 +247,11 @@ def _calculer_faits_magasin(magasin_id, jours):
             "total": k["creances"]["valeur"],
             "en_retard_plus_30j": k["creances"]["en_retard"],
             "principaux_debiteurs": [{"nom": d["nom"], "reste": d["reste"], "depuis_jours": d["jours"]} for d in vue["debiteurs"][:5]],
+        },
+        "clients": {
+            "nombre": nb_clients,
+            "meilleurs_periode": clients_periode,
+            "meilleurs_depuis_toujours": clients_toujours,
         },
         "stock": {
             "valeur": stock["kpis"]["valeur_totale"],
@@ -241,10 +305,13 @@ def _calculer_faits_gerant(user_id, magasin_id):
     clients = {str(c["_id"]): c.get("nom") or "Client"
                for c in db.tables.clients.find({"_id": {"$in": [ObjectId(c) for c in dettes]}})} if dettes else {}
     magasin = db.tables.magasin.find_one({"_id": ObjectId(magasin_id)}) or {}
+    clients_periode, clients_toujours = _classement_clients(ventes)
     return {
         "magasin": magasin.get("denomination") or "",
-        "devise": str(magasin.get("devise") or "XAF").upper(),
+        "devise": devise_magasin(magasin),
         "periode": "30 derniers jours",
+        "mes_meilleurs_clients_periode": clients_periode,
+        "mes_meilleurs_clients_depuis_toujours": clients_toujours,
         "mes_ventes": {
             "nombre": len(recentes),
             "chiffre_affaires_ht": round(sum(_num(v.get("montant_produits")) for v in recentes), 2),
@@ -268,12 +335,12 @@ def _calculer_faits_caissier(user):
     magasin = db.tables.magasin.find_one({"_id": ObjectId(str(user["magasin_id"]))}) or {}
     jour = caisse_service.statistiques(user, "jour")
     mois = caisse_service.statistiques(user, "personnalisee",
-                                       (datetime.now() - timedelta(days=29)).isoformat(), datetime.now().isoformat())
+                                       (heure_magasin() - timedelta(days=29)).isoformat(), heure_magasin().isoformat())
     session = CaisseSessionModel.session_ouverte(user["_id"])
     resume = caisse_service.resume_session(session) if session else None
     return {
         "magasin": magasin.get("denomination") or "",
-        "devise": str(magasin.get("devise") or "XAF").upper(),
+        "devise": devise_magasin(magasin),
         "periode": "aujourd'hui et 30 derniers jours",
         "caissier": {
             "aujourdhui": {**jour["kpis"], "modes": jour["modes"]},
@@ -311,6 +378,13 @@ def _montant(valeur, devise):
     return f"{texte} {'FCFA' if devise in ('XAF', 'XOF') else devise}"
 
 
+def _ligne_client(m):
+    def ligne(e):
+        texte = f"{e['nom']} : {m(e['ca'])} sur {e['ventes']} vente(s)"
+        return texte + (f", reste dû {m(e['reste'])}" if e.get("reste") else "")
+    return ligne
+
+
 def faits_en_texte(faits):
     """Version lisible et compacte des faits, à placer dans le message envoyé à l'IA."""
     d = faits.get("devise", "XAF")
@@ -346,6 +420,13 @@ def faits_en_texte(faits):
             lignes.append(f"Meilleur moment de vente : {jours[mc['jour']]} vers {mc['heure']} h")
         liste("Principaux clients débiteurs", c["principaux_debiteurs"],
               lambda e: f"{e['nom']} : {m(e['reste'])} (depuis {e['depuis_jours']} j)")
+        cl = faits.get("clients") or {}
+        if cl:
+            lignes.append(f"Clients enregistrés : {cl['nombre']} (hors « Client divers », clients de passage)")
+            liste("Meilleurs clients des 30 derniers jours (chiffre d'affaires HT, du plus grand au plus petit)",
+                  cl["meilleurs_periode"], _ligne_client(m))
+            liste("Meilleurs clients depuis l'ouverture (chiffre d'affaires HT, du plus grand au plus petit)",
+                  cl["meilleurs_depuis_toujours"], _ligne_client(m))
         liste("Articles qui vont manquer (au rythme des ventes)", s["vont_manquer"],
               lambda e: f"{e['nom']} : environ {_n(e['jours_restants'])} jours de stock ({_n(e['stock'])} en stock)")
         liste("Articles en rupture ou sous seuil", s["a_reapprovisionner"], lambda e: f"{e['nom']} : {_n(e['quantite'])} en stock")
@@ -382,6 +463,10 @@ def faits_en_texte(faits):
         lignes.append(f"Mes ventes : {v['nombre']} vente(s), {m(v['chiffre_affaires_ht'])} HT, {m(v['encaisse'])} encaissés")
         liste("Mon stock en main", faits["mon_stock"], lambda e: f"{e['nom']} : {_n(e['quantite'])} unité(s)")
         liste("Mes clients qui doivent de l'argent", faits["mes_clients_debiteurs"], lambda e: f"{e['nom']} : {m(e['reste'])}")
+        liste("Mes meilleurs clients des 30 derniers jours (chiffre d'affaires HT)",
+              faits.get("mes_meilleurs_clients_periode") or [], _ligne_client(m))
+        liste("Mes meilleurs clients depuis le début (chiffre d'affaires HT)",
+              faits.get("mes_meilleurs_clients_depuis_toujours") or [], _ligne_client(m))
     return "\n".join(lignes)
 
 

@@ -103,6 +103,16 @@ def migrate(config, create_database=True):
                     if index.name not in existing_indexes:
                         index.create(connection)
 
+            # Le client de passage « Autres » s'appelle désormais « Client divers »
+            # (terme comptable). Seul le client créé automatiquement (repéré par son
+            # téléphone ou son email techniques) est renommé, jamais un vrai client.
+            connection.execute(
+                text("UPDATE clients SET nom = :nouveau WHERE nom = :ancien "
+                     "AND (telephone = :telephone OR email = :email)"),
+                {"nouveau": "Client divers", "ancien": "Autres",
+                 "telephone": "00000000", "email": "autres@lumistock.com"},
+            )
+
             already_applied = connection.execute(
                 select(migrations.c.version).where(migrations.c.version == MIGRATION_VERSION)
             ).first()

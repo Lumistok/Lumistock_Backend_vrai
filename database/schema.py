@@ -26,7 +26,8 @@ FIELDS = {
         "prenom_contact fonction_contact numero_immatriculation numero_fiscal devise fuseau_horaire "
         "activité logo licence created_by_staff is_active active"
     ),
-    "users": "name first_name email password role magasin_id is_active nom_boutique barcode_mode avatar",
+    # gerant_id : caissier rattaché à un gérant (il vend le stock de sa boutique).
+    "users": "name first_name email password role magasin_id is_active nom_boutique barcode_mode avatar gerant_id",
     "produits": "nom description image prix prix_achat unite quantite quantite_initiale etat categorie_id fournisseur_id magasin_id mouvements_stock conditionnements code_barre",
     "categories": "nom description magasin_id",
     "unites": "unite magasin_id",
@@ -34,7 +35,7 @@ FIELDS = {
     "clients": "nom created_by telephone email ville quartier adresse photo_profil magasin_id montant_en_caisse",
     "approvisionnements": "magasin_id livreur_id admin_id produits",
     "stocks_livreur": "livreur_id produit_id quantite",
-    "livraisons": "livreur_id manager_id magasin_id client_id produits montant_total montant_produits dette_ancienne montant_paye montant_deduit_caisse quantite statut_paiement statut_livraison date_commande date_livraison relicat ristourne retour have_ristourne have_retour action_manager methode_paiement paiements",
+    "livraisons": "livreur_id manager_id magasin_id client_id produits montant_total montant_produits dette_ancienne montant_paye montant_deduit_caisse quantite statut_paiement statut_livraison date_commande date_livraison relicat ristourne retour have_ristourne have_retour action_manager methode_paiement paiements caissier_id",
     "retours_livraison": "livraison_id livreur_id client_id manager_id magasin_id produits montant_retour motif",
     "ristournes": "livraison_id livreur_id client_id magasin_id montant_initial montant_paye ristourne motif",
     "notifications": "title message type lien timestamp vu archivee magasin_id",

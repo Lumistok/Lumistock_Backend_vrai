@@ -24,16 +24,21 @@ class ConditionnementUpdateSchema(Schema):
     contenu_nombre = fields.Integer(required=False, allow_none=True)
 
 
+OBLIGATOIRE = {"required": "Champ obligatoire."}
+
+
 class CreateProduitSchema(Schema):
-    nom = fields.String(required=True)
+    # Obligatoires : nom, prix de vente, coût d'achat (premier lot de la
+    # valorisation CMUP/FIFO/LIFO : 0 accepté s'il est saisi), quantité, unité.
+    nom = fields.String(required=True, validate=validate.Length(min=1), error_messages=OBLIGATOIRE)
     description = fields.String()
-    prix = fields.Float(required=True, validate=validate.Range(min=0))
-    prix_achat = fields.Float(required=True, validate=validate.Range(min=0))  # Nouveau champ
-    quantite = fields.Integer(required=True, validate=validate.Range(min=0))
+    prix = fields.Float(required=True, validate=validate.Range(min=0), error_messages=OBLIGATOIRE)
+    prix_achat = fields.Float(required=True, validate=validate.Range(min=0), error_messages=OBLIGATOIRE)
+    quantite = fields.Integer(required=True, validate=validate.Range(min=0), error_messages=OBLIGATOIRE)
     categorie_id = fields.String(required=False)
     fournisseur_id = fields.String(required=False)
     magasin_id = fields.String(required=False)
-    unite = fields.String(required=True)
+    unite = fields.String(required=True, validate=validate.Length(min=1), error_messages=OBLIGATOIRE)
     code_barre = fields.String(required=False)
     image = fields.String()
     conditionnements = fields.List(fields.Nested(ConditionnementSchema()), required=False)

@@ -13,7 +13,7 @@ Catégories de clients, calculées à partir des ventes et du compte client :
 - ``acheteurs`` : ni dette ni avance ;
 - ``tous``      : tous les clients.
 
-Le client de passage (« Autres »), les clients supprimés et ceux qui ont
+Le client de passage (« Client divers »), les clients supprimés et ceux qui ont
 demandé à ne plus être contactés ne reçoivent jamais de message.
 
 Une campagne prépare d'abord la liste des destinataires (journal
@@ -32,8 +32,10 @@ from flask import current_app
 
 from extensions import db
 from services import sms_service
-from services.client_service import NOM_CLIENT_PAR_DEFAUT, normaliser_telephone
+from services.client_service import est_nom_client_par_defaut, normaliser_telephone
 from services.tva_service import decimales_devise
+from utils.pays import devise_magasin
+from utils.heure import fuseau_du_magasin, maintenant as heure_magasin, vers_local as _vers_local_magasin
 
 SEGMENTS = {
     "debiteurs": {"libelle": "Clients qui doivent de l'argent",
@@ -274,9 +276,7 @@ def _date_locale(valeur):
     """Date enregistrée en UTC -> heure locale du magasin (APP_TIMEZONE)."""
     if not isinstance(valeur, datetime):
         return None
-    if valeur.tzinfo is None:
-        valeur = valeur.replace(tzinfo=timezone.utc)
-    return valeur.astimezone().replace(tzinfo=None)
+    return _vers_local_magasin(valeur)
 
 
 def _achat(vente, total, paye):
@@ -316,7 +316,7 @@ def situation_clients(magasin_id):
 
     clients = []
     for c in db.tables.clients.find({"magasin_id": mid, "deleted_at": {"$exists": False}}):
-        if (c.get("nom") or "").strip() == NOM_CLIENT_PAR_DEFAUT:
+        if est_nom_client_par_defaut(c.get("nom")):
             continue  # client de passage
         cid = str(c["_id"])
         non_soldes = sorted(achats.get(cid, []), key=lambda a: a["date"] or datetime.min)
@@ -441,7 +441,7 @@ def detail_paiement(client, devise):
 
 
 def variables_client(client, magasin):
-    devise = magasin.get("devise")
+    devise = devise_magasin(magasin)
     avance = float(client.get("avance", 0) or 0)
     return {
         "nom": _nom_affiche(client.get("nom")),
@@ -456,7 +456,7 @@ def variables_client(client, magasin):
                            "sur votre compte.") if avance > 0 else "",
         "magasin": magasin.get("denomination") or "",
         "telephone_magasin": _telephone_affiche(magasin.get("telephone")),
-        "date": datetime.now().strftime("%d/%m/%Y"),
+        "date": heure_magasin().strftime("%d/%m/%Y"),
     }
 
 
@@ -517,7 +517,7 @@ def _passe_filtres(client, filtres):
     jours = filtres.get("anciennete_minimum_jours")
     if jours:
         dates = [a["date"] for a in client.get("achats") or [] if a["date"]]
-        if not dates or min(dates) > datetime.now() - timedelta(days=jours):
+        if not dates or min(dates) > heure_magasin() - timedelta(days=jours):
             return False
     return True
 
@@ -803,7 +803,9 @@ def lancer_campagne(campagne_id):
     def travail():
         with app.app_context():
             try:
-                executer_campagne(campagne_id)
+                campagne = db.tables.campagnes_messages.find_one({"_id": ObjectId(str(campagne_id))}) or {}
+                with fuseau_du_magasin(campagne.get("magasin_id")):  # heure et pays du magasin
+                    executer_campagne(campagne_id)
             except Exception:
                 app.logger.exception("Campagne de messages %s interrompue", campagne_id)
 
@@ -912,7 +914,7 @@ def envoyer_test(magasin_id, segment, canal, destinataire):
     magasin = _magasin(magasin_id)
     exemple = variables_client({
         "nom": "Client Exemple", "dette": 30000, "total_achats": 50000, "deja_paye": 20000, "avance": 0,
-        "achats": [{"date": datetime.now(), "produits": [("Riz 25 kg", 2), ("Huile 5 L", 1)],
+        "achats": [{"date": heure_magasin(), "produits": [("Riz 25 kg", 2), ("Huile 5 L", 1)],
                     "dette_ancienne": 0, "total": 50000, "paye": 20000, "reste": 30000}],
     }, magasin)
     modele = params["modeles"][segment]

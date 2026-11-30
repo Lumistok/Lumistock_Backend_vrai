@@ -14,6 +14,7 @@ from models.client_model import ClientModel
 from models.retour_model import RetourLivraisonModel
 from models.user_model import UserModel
 from models.ristourne_model import RistourneModel
+from utils.heure import aujourdhui as jour_magasin
 
 
 def get_week_date_range(year, week):
@@ -55,7 +56,7 @@ def get_stats_retours_par_periode_total(livreur_id, granularite="jour", page=0, 
         
         retours_par_periode[key] += montant_retour
 
-    now = date.today()
+    now = jour_magasin()
     periodes = []
     
     if granularite == "jour":

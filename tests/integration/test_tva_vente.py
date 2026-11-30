@@ -32,7 +32,8 @@ def test_tva_du_magasin_et_vente_camerounaise(client, app, magasins):
     a = magasins["A"]
     _pays(app, a)
     info = client.get("/livraisons/tva", headers=_h(a, "admin")).get_json()
-    assert info == {"pays": "Cameroun", "code": "CM", "taux": 19.25, "decimales": 0}
+    assert info == {"pays": "Cameroun", "code": "CM", "taux": 19.25, "decimales": 0,
+                    "devise": "XAF", "indicatif": "+237", "fuseau_horaire": "Africa/Douala"}
 
     produit_id = _produit(client, a, quantite=20)
     r = _vente_tva(client, a, produit_id, 10, reductions=[{"type": "remise", "mode": "pourcentage", "valeur": 10}])
@@ -121,3 +122,17 @@ def test_vente_tva_et_remise_en_francs_entiers(client, app, magasins):
     # 3 000 - 225 = 2 775 HT ; TVA 534,19 -> 534 ; total 3 309
     assert v["total_reductions"] == 225 and v["montant_tva"] == 534 and v["montant_total"] == 3309
     assert float(v["montant_total"]).is_integer()
+
+
+def test_taux_de_tva_saisi_pour_un_pays_hors_table(client, app, magasins):
+    """Un pays absent de la table (ici le Brésil) : monnaie et indicatif du pays,
+    et la TVA devient possible dès que le magasin saisit son taux."""
+    a = magasins["A"]
+    _pays(app, a, pays="Brésil", code="BR")
+    info = client.get("/livraisons/tva", headers=_h(a, "admin")).get_json()
+    assert info["taux"] is None and info["devise"] == "BRL" and info["indicatif"] == "+55"
+    assert info["fuseau_horaire"] == "America/Sao_Paulo"
+    r = client.put("/compta/fiscalite", json={"taux_tva": 17}, headers=_h(a, "admin"))
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()["taux_tva"] == 17 and r.get_json()["taux_tva_defaut"] is None
+    assert client.get("/livraisons/tva", headers=_h(a, "admin")).get_json()["taux"] == 17

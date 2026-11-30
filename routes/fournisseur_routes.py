@@ -112,12 +112,12 @@ def update_fournisseur(fournisseur_id):
         if not data:
             return jsonify({"message": "Aucune donnée à mettre à jour"}), 400
         if "nom" in data:
-            data["nom"] = data["nom"].strip()
+            from utils.noms import nettoyer_nom
+
+            data["nom"] = nettoyer_nom(data["nom"])
             if not data["nom"]:
                 return jsonify({"message": "Le nom du fournisseur ne peut pas être vide."}), 400
-            homonyme = FournisseurModel.get_collection().find_one(
-                {"nom": data["nom"], "magasin_id": ObjectId(str(magasin_id))})
-            if homonyme and str(homonyme["_id"]) != str(fournisseur_id):
+            if FournisseurModel.homonyme(magasin_id, data["nom"], exclude_id=fournisseur_id):
                 return jsonify({"message": "Un autre fournisseur de ce magasin porte déjà ce nom."}), 409
 
         FournisseurModel.update_fournisseur(fournisseur_id, magasin_id, data)

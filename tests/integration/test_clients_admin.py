@@ -92,14 +92,23 @@ def test_suppression_protegee(client, app, magasins):
     with app.app_context():
         autres = ClientModel.get_or_create_default_client(a["magasin"])
     r = client.delete(f"/clients/{autres}", headers=_h(a, "admin"))
-    assert r.status_code == 400 and "Autres" in r.get_json()["message"]
+    assert r.status_code == 400 and "Client divers" in r.get_json()["message"]
 
     # Solde positif sur le compte
     cid = _creer(client, a, telephone="697000001").get_json()["client_id"]
     client.post(f"/clients/{cid}/ajouter-caisse", json={"montant": 5000}, headers=_h(a, "admin"))
     r = client.delete(f"/clients/{cid}", headers=_h(a, "admin"))
     assert r.status_code == 400 and "compte" in r.get_json()["message"]
-    client.post(f"/clients/{cid}/retirer-caisse", json={"montant": 5000}, headers=_h(a, "admin"))
+    # Retrait avec le code envoyé à l'administrateur (email simulé).
+    import services.retrait_compte_service as retrait
+    codes = []
+    ancien = retrait.envoyer_code
+    retrait.envoyer_code = lambda admin, code, *x, **k: codes.append(code) or True
+    try:
+        client.post(f"/clients/{cid}/retirer-caisse/code", json={"montant": 5000}, headers=_h(a, "admin"))
+        assert client.post(f"/clients/{cid}/retirer-caisse", json={"code": codes[-1]}, headers=_h(a, "admin")).status_code == 200
+    finally:
+        retrait.envoyer_code = ancien
     assert client.delete(f"/clients/{cid}", headers=_h(a, "admin")).status_code == 200
 
     # Dette en cours (vente non payée)
@@ -126,3 +135,20 @@ def test_pays_et_numero_international(client, magasins):
     assert _creer(client, a, nom="Pays faux", telephone="677000009", pays="CMR").status_code == 400
     r = client.put(f"/clients/{cid}", json={"pays": "fr"}, headers=_h(a, "admin"))
     assert r.status_code == 200 and client.get(f"/clients/{cid}", headers=_h(a, "admin")).get_json()["pays"] == "FR"
+
+
+def test_ancien_client_autres_renomme_en_client_divers(client, app, magasins):
+    """Le client de passage s'appelait « Autres » : il devient « Client divers »
+    sans changer d'identifiant (ses ventes le suivent)."""
+    from datetime import datetime
+    from models.client_model import ClientModel
+    a = magasins["A"]
+    with app.app_context():
+        db.tables.clients.delete_many({"magasin_id": ObjectId(a["magasin"]), "nom": {"$in": ["Autres", "Client divers"]}})
+        ancien = str(db.tables.clients.insert_one({
+            "nom": "Autres", "telephone": "00000000", "email": "autres@lumistock.com",
+            "magasin_id": ObjectId(a["magasin"]), "montant_en_caisse": 0.0, "created_at": datetime.utcnow()}).inserted_id)
+        assert ClientModel.get_or_create_default_client(a["magasin"]) == ancien
+        assert db.tables.clients.find_one({"_id": ObjectId(ancien)})["nom"] == "Client divers"
+    r = client.put(f"/clients/{ancien}", json={"nom": "Autre nom"}, headers=_h(a, "admin"))
+    assert r.status_code == 400, r.get_json()

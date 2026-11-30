@@ -952,7 +952,7 @@ def export_livraisons_excel():
     if user['role'] in ('livreur', 'gerant'):
         livraisons, _ = get_livraison_livreur(livreur_id, filters)
     else:
-        livraisons = get_livraison_managers()
+        livraisons, _ = get_livraison_managers(str(user.get("magasin_id")) if user.get("magasin_id") else None)
 
     excel_file = export_livraisons_to_excel(livraisons)
 

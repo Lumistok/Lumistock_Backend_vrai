@@ -18,6 +18,7 @@ from functools import lru_cache
 
 from flask import current_app, render_template
 from markupsafe import Markup
+from utils.heure import maintenant as heure_magasin
 
 
 # Valeurs d'exemple du .env : à remplacer par le vrai mot de passe d'application.
@@ -131,7 +132,7 @@ def rendre_email(template, **valeurs):
     """Rend un template d'email qui étend email/base.html."""
     site = (current_app.config.get("SITE_URL") or "").rstrip("/") or lien_frontend("")
     return render_template(template, reseaux=_reseaux_affiches(), site=site,
-                           annee=datetime.now().year, **valeurs)
+                           annee=heure_magasin().year, **valeurs)
 
 
 def habiller(contenu_html, titre="Lumistock"):

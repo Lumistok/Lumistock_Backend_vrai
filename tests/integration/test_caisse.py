@@ -132,6 +132,24 @@ def test_vente_client_de_passage_au_prix_catalogue(client, app, m):
         assert str(doc["livreur_id"]) == m["caissier"]
 
 
+def test_le_caissier_ne_change_pas_le_prix_d_un_conditionnement(client, app, m):
+    """Le prix négocié d'un conditionnement est réservé à l'admin et au manager :
+    à la caisse, le prix de la fiche s'applique."""
+    import json as _json
+    r = client.post("/produits", data={"nom": "Eau", "prix": "300", "prix_achat": "100", "quantite": "20", "unite": "u",
+                                       "conditionnements": _json.dumps([{"nom": "Pack", "facteur": 6, "prix_conditionnement": 1700}])},
+                    headers=h(m, "admin"), content_type="multipart/form-data")
+    pid = r.get_json()["produit_id"]
+    with app.app_context():
+        pack = str(db.tables.produits.find_one({"_id": ObjectId(pid)})["conditionnements"][0]["_id"])
+    ouvrir(client, m)
+    r = client.post("/caisse/ventes", json={
+        "produits": [{"produit_id": pid, "conditionnement_id": pack, "quantite_conditionnement": 1, "prix_conditionnement": 1500}],
+        "statut_paiement": "payé", "paiements": [{"methode": "cash", "montant": 1700}]}, headers=h(m, "caissier"))
+    assert r.status_code == 201, r.get_json()
+    assert r.get_json()["montant_total"] == 1700
+
+
 def test_pas_de_credit_pour_un_client_de_passage(client, app, m):
     pid = produit(client, m)
     ouvrir(client, m)
@@ -417,3 +435,35 @@ def test_en_tete_du_ticket_avec_les_mentions_legales(client, app, m):
         assert mag["rccm"] == "RC/YAO/2026/B/1234" and mag["niu"] == "M012345678901A"
         assert mag["telephone"] == "+237652478484" and mag["email"] == "compulec@compulec.com"
         assert mag["adresse_lignes"] == ["yaounde simbock, Biyem-Assi Carrefour", "rue-50AT25", "Yaoundé, Cameroun"]
+
+
+def test_statistiques_par_annee(client, m):
+    """Filtre « Année » : 12 mois, l'année précédente pour comparaison, années disponibles."""
+    from datetime import datetime as _dt
+    pid = produit(client, m)
+    ouvrir(client, m)
+    assert vendre(client, m, [{"produit_id": pid, "quantite": 2}]).status_code == 201
+    annee = _dt.now().year
+    r = client.get(f"/caisse/statistiques?periode=annee&annee={annee}", headers=h(m, "caissier"))
+    assert r.status_code == 200, r.get_json()
+    s = r.get_json()
+    assert s["periode"]["type"] == "annee" and s["periode"]["debut"].startswith(f"{annee}-01-01")
+    assert s["serie"]["granularite"] == "mois" and len(s["serie"]["points"]) == 12
+    assert s["kpis"]["ventes"] == 1 and annee in s["annees"]
+    assert sum(p["ventes"] for p in s["serie"]["points"]) == 1
+    # Année passée : aucune vente.
+    r = client.get(f"/caisse/statistiques?periode=annee&annee={annee - 1}", headers=h(m, "caissier")).get_json()
+    assert r["kpis"]["ventes"] == 0 and r["periode"]["debut"].startswith(f"{annee - 1}-01-01")
+
+
+def test_le_caissier_modifie_ses_propres_informations(client, app, m):
+    r = client.put("/users/me", json={"first_name": "Awa", "telephone": "+237690000009", "sexe": "Femme",
+                                      "fonction": "Caissière"}, headers=h(m, "caissier"))
+    assert r.status_code == 200, r.get_json()
+    moi = client.get("/users/me", headers=h(m, "caissier")).get_json()
+    assert moi["first_name"] == "Awa" and moi["telephone"] == "+237690000009" and moi["fonction"] == "Caissière"
+    # Ni son rôle ni son email de connexion.
+    assert client.put("/users/me", json={"role": "admin"}, headers=h(m, "caissier")).status_code == 400
+    assert client.put("/users/me", json={"email": "x@y.test"}, headers=h(m, "caissier")).status_code == 400
+    with app.app_context():
+        assert db.tables.users.find_one({"_id": ObjectId(m["caissier"])})["role"] == "caissier"
