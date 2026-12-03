@@ -117,7 +117,7 @@ def contexte():
         "caissier": {"id": str(user["_id"]), "nom": caisse._nom(user), "email": user.get("email"),
                      "barcode_mode": bool(user.get("barcode_mode", True))},
         "magasin": _magasin_ticket(magasin),
-        "parametres": caisse.parametres_caisse(magasin),
+        "parametres": caisse.parametres_caisse(magasin, user),
         "tva": tva_du_magasin(str(user["magasin_id"])),
         "client_de_passage_id": caisse.client_de_passage_id(user["magasin_id"]),
         "session": caisse.serialiser_session(session) if session else None,
@@ -313,7 +313,7 @@ def encaisser(vente_id):
 @caisse_bp.route("/ventes/<vente_id>/annuler", methods=["POST"])
 @jwt_required()
 @role_required("caissier")
-@permission_requise("ventes.annuler")
+# Droit « annuler une vente » vérifié par caisse.annuler_vente (message : gérant ou administrateur).
 def annuler(vente_id):
     """
     Annule une vente du caissier dans les 15 minutes qui suivent (motif obligatoire).
@@ -496,7 +496,8 @@ def lire_parametres():
     responses:
       200: {description: Paramètres}
     """
-    return jsonify(caisse.parametres_caisse(MagasinModel.get_magasin_by_id(str(_moi()["magasin_id"])))), 200
+    user = _moi()
+    return jsonify(caisse.parametres_caisse(MagasinModel.get_magasin_by_id(str(user["magasin_id"])), user)), 200
 
 
 @caisse_bp.route("/parametres", methods=["PUT"])
@@ -506,13 +507,27 @@ def lire_parametres():
 @role_required("admin")
 def modifier_parametres():
     """
-    Modifie les paramètres de caisse (ex. autoriser les remises aux caissiers).
+    Modifie les paramètres de caisse des caissiers du magasin : remises, annulation dans les 15 minutes.
     ---
     tags: [Caisse]
     responses:
       200: {description: Paramètres enregistrés}
     """
     return jsonify(caisse.maj_parametres(_moi()["magasin_id"], request.get_json(silent=True))), 200
+
+
+@caisse_bp.route("/parametres/boutique", methods=["PUT"])
+@jwt_required()
+@role_required("livreur")
+def modifier_parametres_boutique():
+    """
+    Gérant : autorise ou non SES caissiers à annuler une vente dans les 15 minutes (non par défaut).
+    ---
+    tags: [Caisse]
+    responses:
+      200: {description: Paramètres enregistrés}
+    """
+    return jsonify(caisse.maj_parametres_boutique(_moi(), request.get_json(silent=True))), 200
 
 
 @caisse_bp.route("/caissiers", methods=["GET"])
@@ -537,6 +552,100 @@ def caissiers():
     # La licence compte tous les caissiers du magasin, ceux des gérants compris.
     utilises = UserModel.count_users_by_role(user["magasin_id"], "caissier") if gerant else len(liste)
     return jsonify({"caissiers": liste, "limite": max_caissiers(magasin), "utilises": utilises}), 200
+
+
+# --------------------------------------------------------------------------- fiche d'un article (gérant, caissier)
+@caisse_bp.route("/articles/<produit_id>", methods=["GET"])
+@jwt_required()
+@role_required("caissier", "livreur")
+def fiche_article(produit_id):
+    """
+    Fiche d'un article pour le gérant ou le caissier : détail, stock qu'il vend, historique, numéros de série.
+    Gérant (et ses caissiers) : stock et historique de la boutique. Caissier du magasin : stock du magasin.
+    Aucun prix d'achat.
+    ---
+    tags: [Caisse]
+    responses:
+      200: {description: Fiche de l'article}
+      404: {description: Article introuvable ou hors de son stock}
+    """
+    from services.fiche_article_service import ErreurFiche, fiche
+    try:
+        return jsonify(_sans_couts(fiche(_moi(), produit_id))), 200
+    except ErreurFiche as e:
+        return jsonify({"error": e.message}), e.code
+
+
+# --------------------------------------------------------------------------- fiche détaillée d'un caissier
+# Admin et manager : tout caissier du magasin. Gérant : seulement les caissiers
+# qu'il a créés (ceux de sa boutique) ; les autres lui répondent 404.
+def _caissier_visible(user, caissier_id):
+    caissier = UserModel.get_user_by_id(caissier_id) if ObjectId.is_valid(str(caissier_id)) else None
+    if (not caissier or caissier.get("role") != "caissier"
+            or str(caissier.get("magasin_id")) != str(user["magasin_id"])):
+        raise ErreurCaisse("Caissier introuvable.", 404)
+    suivis = _caissiers_suivis(user)
+    if suivis is not None and str(caissier["_id"]) not in suivis:
+        raise ErreurCaisse("Caissier introuvable.", 404)
+    caissier["_id"] = ObjectId(str(caissier["_id"]))
+    return caissier
+
+
+@caisse_bp.route("/caissiers/<caissier_id>", methods=["GET"])
+@jwt_required()
+@role_required("admin", "manager", "livreur")
+def fiche_caissier(caissier_id):
+    """
+    Fiche d'un caissier : identité, compte, caisse en cours, chiffres du jour et totaux depuis sa création.
+    ---
+    tags: [Caisse]
+    responses:
+      200: {description: Fiche}
+      404: {description: Caissier introuvable (ou d'un autre gérant)}
+    """
+    return jsonify(caisse.fiche_caissier(_caissier_visible(_moi(), caissier_id))), 200
+
+
+@caisse_bp.route("/caissiers/<caissier_id>/statistiques", methods=["GET"])
+@jwt_required()
+@role_required("admin", "manager", "livreur")
+def statistiques_caissier(caissier_id):
+    """
+    Statistiques d'un caissier (mêmes chiffres que son écran « Mes statistiques », sans marge).
+    ---
+    tags: [Caisse]
+    parameters:
+      - {in: query, name: periode, type: string, enum: [jour, semaine, mois, annee, personnalisee]}
+      - {in: query, name: annee, type: integer}
+    responses:
+      200: {description: Statistiques}
+    """
+    a = request.args
+    caissier = _caissier_visible(_moi(), caissier_id)
+    return jsonify(caisse.statistiques(caissier, a.get("periode", "jour"), a.get("debut"), a.get("fin"), a.get("annee"))), 200
+
+
+@caisse_bp.route("/caissiers/<caissier_id>/ventes", methods=["GET"])
+@jwt_required()
+@role_required("admin", "manager", "livreur")
+def ventes_caissier(caissier_id):
+    """
+    Ventes d'un caissier sur une période, avec le détail de chaque vente (lignes, paiements, annulation).
+    ---
+    tags: [Caisse]
+    parameters:
+      - {in: query, name: periode, type: string, enum: [jour, semaine, mois, personnalisee]}
+      - {in: query, name: debut, type: string}
+      - {in: query, name: fin, type: string}
+      - {in: query, name: statut, type: string, enum: [payee, credit, annulee]}
+      - {in: query, name: q, type: string}
+    responses:
+      200: {description: Ventes et totaux}
+    """
+    a = request.args
+    caissier = _caissier_visible(_moi(), caissier_id)
+    return jsonify(caisse.historique(caissier, a.get("periode", "jour"), a.get("debut"), a.get("fin"),
+                                     a.get("statut"), a.get("q"))), 200
 
 
 # --------------------------------------------------------------------------- écrans de vente partagés avec l'admin
@@ -621,9 +730,15 @@ def mes_livraisons():
     user = _moi()
     resultat, statut = get_livraison_managers(str(user["magasin_id"]), caissier_id=str(user["_id"]))
     if statut == 200:
-        # Fin du délai d'annulation par le caissier (null une fois dépassé).
+        # Fin du délai d'annulation par le caissier (null une fois dépassé, ou
+        # toujours null si ce droit ne lui est pas accordé : refusé par défaut).
+        from services.permissions_service import a_le_droit
+        peut_annuler = a_le_droit(user, "ventes.annuler")
         maintenant = datetime.utcnow()
         for vente in resultat:
+            if not peut_annuler:
+                vente["annulable_jusqua"] = None
+                continue
             limite = caisse.limite_annulation(vente)
             vente["annulable_jusqua"] = caisse._iso_utc(limite) if limite and limite > maintenant else None
     return jsonify(_sans_couts(resultat)), statut
@@ -667,7 +782,7 @@ def payer_ma_livraison(vente_id):
 @caisse_bp.route("/livraisons/<vente_id>", methods=["DELETE"])
 @jwt_required()
 @role_required("caissier")
-@permission_requise("ventes.annuler")
+# Droit « annuler une vente » vérifié par caisse.annuler_vente (message : gérant ou administrateur).
 def annuler_ma_livraison(vente_id):
     """
     Annulation d'une vente par le caissier dans les 15 minutes (même corps que DELETE /livraisons/<id>).

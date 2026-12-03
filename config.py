@@ -65,6 +65,8 @@ class Config:
     EMAIL_HOST = os.getenv("EMAIL_HOST")
     EMAIL_PORT = int(os.getenv("EMAIL_PORT", 587))
     EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
+    # SSL direct (port 465, ex. mail.kmerhosting.com) : prioritaire sur STARTTLS.
+    EMAIL_USE_SSL = parse_bool(os.getenv("EMAIL_USE_SSL"), False)
     EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
     EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
     MAIL_SENDER = os.getenv("MAIL_SENDER")

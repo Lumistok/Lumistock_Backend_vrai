@@ -124,7 +124,8 @@ def test_vente_client_de_passage_au_prix_catalogue(client, app, m):
     assert r.status_code == 201, r.get_json()
     vente = r.get_json()
     assert vente["montant_total"] == 600 and vente["reste"] == 0 and vente["client"]["passage"] is True
-    assert vente["numero"].startswith("FAC-") and vente["annulable_jusqua"]
+    # Annulation par le caissier refusée par défaut : aucun délai affiché.
+    assert vente["numero"].startswith("FAC-") and vente["annulable_jusqua"] is None
     assert stock(app, pid) == 18
     with app.app_context():
         doc = db.tables.livraisons.find_one({"_id": ObjectId(vente["id"])})
@@ -220,10 +221,31 @@ def test_reservation_atomique_du_stock(app, client, m):
 
 
 # --------------------------------------------------------------------------- annulation, paiements
-def test_annulation_par_le_caissier_sous_15_minutes(client, app, m):
+def autoriser_annulation(client, m, valeur=True):
+    r = client.put("/caisse/parametres", json={"annulation_autorisee": valeur}, headers=h(m, "admin"))
+    assert r.status_code == 200 and r.get_json()["annulation_autorisee"] is valeur, r.get_json()
+
+
+def test_annulation_par_le_caissier_refusee_par_defaut(client, app, m):
     pid = produit(client, m)
     ouvrir(client, m)
     vente = vendre(client, m, [{"produit_id": pid, "quantite": 2}]).get_json()
+    assert client.get("/caisse/parametres", headers=h(m, "admin")).get_json()["annulation_autorisee"] is False
+    assert client.get("/caisse/contexte", headers=h(m, "caissier")).get_json()["parametres"]["annulation_autorisee"] is False
+    for r in (client.post(f"/caisse/ventes/{vente['id']}/annuler", json={"motif": "Erreur"}, headers=h(m, "caissier")),
+              client.delete(f"/caisse/livraisons/{vente['id']}", json={"motif": "Erreur"}, headers=h(m, "caissier"))):
+        assert r.status_code == 403 and "administrateur" in r.get_json()["error"]
+    assert stock(app, pid) == 18
+    # Le manager ne peut pas changer ce réglage.
+    assert client.put("/caisse/parametres", json={"annulation_autorisee": True}, headers=h(m, "manager")).status_code == 403
+
+
+def test_annulation_par_le_caissier_sous_15_minutes(client, app, m):
+    pid = produit(client, m)
+    autoriser_annulation(client, m)
+    ouvrir(client, m)
+    vente = vendre(client, m, [{"produit_id": pid, "quantite": 2}]).get_json()
+    assert vente["annulable_jusqua"]
     assert stock(app, pid) == 18
     r = client.post(f"/caisse/ventes/{vente['id']}/annuler", json={}, headers=h(m, "caissier"))
     assert r.status_code == 400  # motif obligatoire
@@ -235,6 +257,7 @@ def test_annulation_par_le_caissier_sous_15_minutes(client, app, m):
 
 def test_annulation_refusee_apres_15_minutes(client, app, m):
     pid = produit(client, m)
+    autoriser_annulation(client, m)
     ouvrir(client, m)
     vente = vendre(client, m, [{"produit_id": pid, "quantite": 2}]).get_json()
     with app.app_context():
@@ -350,6 +373,7 @@ def test_l_assistant_ia_du_caissier_ne_voit_que_ses_chiffres(client, app, m):
 # --------------------------------------------------------------------------- écrans partagés avec l'admin
 def test_ecrans_admin_pour_le_caissier_sans_prix_d_achat(client, app, m):
     pid = produit(client, m)
+    autoriser_annulation(client, m)
     with app.app_context():
         db.tables.produits.update_one({"_id": ObjectId(pid)}, {"$set": {"code_barre": "123456789"}})
     stock = client.get("/caisse/stock_par_categorie", headers=h(m, "caissier"))

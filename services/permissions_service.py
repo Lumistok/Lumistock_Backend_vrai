@@ -54,9 +54,12 @@ _CATALOGUE = [
     ("ventes.modifier", "ventes", "Modifier une vente",
      "Changer les articles, quantités ou paiements d'une vente déjà enregistrée.",
      ("admin", "manager", "gerant"), ("manager", "gerant")),
+    # Caissier : refusé par défaut. L'admin l'accorde aux caissiers du magasin ;
+    # pour les caissiers d'un gérant, c'est le gérant qui décide (écran Caisses).
     ("ventes.annuler", "ventes", "Annuler une vente",
-     "Annuler une vente et remettre ses articles en stock. À la caisse, seulement dans les minutes qui "
-     "suivent la vente.", ("admin", "manager", "gerant", "caissier"), ("manager", "gerant", "caissier")),
+     "Annuler une vente et remettre ses articles en stock. À la caisse, seulement dans les 15 minutes qui "
+     "suivent la vente ; pour les caissiers d'un gérant, c'est le gérant qui décide.",
+     ("admin", "manager", "gerant"), ("manager", "gerant", "caissier")),
     ("ventes.abandon_reste", "ventes", "Abandonner le reste impayé",
      "Solder une vente sans le reste dû, sans validation. Sans ce droit, le gérant envoie une demande "
      "qu'un responsable valide.", ("admin", "manager"), ("manager", "gerant")),
@@ -120,10 +123,20 @@ def roles_du_droit(magasin, cle):
     return set(roles) | {"admin"}
 
 
+def annulation_par_gerant(gerant_id):
+    """Choix du gérant : ses caissiers peuvent-ils annuler une vente dans les 15 minutes ? (non par défaut)"""
+    from models.user_model import UserModel
+
+    gerant = UserModel.get_collection().find_one({"_id": ObjectId(str(gerant_id))}) if gerant_id else None
+    return bool(((gerant or {}).get("caisse_reglages") or {}).get("annulation_autorisee"))
+
+
 def a_le_droit(user, cle, magasin=None):
     role = _role((user or {}).get("role"))
     if role in ("admin", "staff"):
         return True
+    if role == "caissier" and cle == "ventes.annuler" and (user or {}).get("gerant_id"):
+        return annulation_par_gerant(user["gerant_id"])
     if magasin is None:
         magasin = _magasin_de(user)
     return role in roles_du_droit(magasin, cle)

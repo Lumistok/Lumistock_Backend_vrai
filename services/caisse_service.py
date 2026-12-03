@@ -89,23 +89,65 @@ def client_de_passage_id(magasin_id):
 
 
 # --------------------------------------------------------------------------- paramètres
-def parametres_caisse(magasin):
-    """Paramètres de caisse du magasin (valeurs par défaut si jamais réglés)."""
-    # Réglé dans Paramètres > Accès (droit « Accorder des remises à la caisse »).
-    from services.permissions_service import roles_du_droit
+def parametres_caisse(magasin, user=None):
+    """Paramètres de caisse (valeurs par défaut si jamais réglés).
+
+    ``annulation_autorisee`` : les caissiers peuvent annuler une vente dans les
+    15 minutes (non par défaut). Pour un gérant, c'est SON choix pour ses
+    caissiers ; pour un caissier, ce qui s'applique à lui ; sinon, le choix de
+    l'admin pour les caissiers du magasin.
+    """
+    # Réglés dans Paramètres > Accès (droits « remises à la caisse » et « annuler une vente »).
+    from services.permissions_service import a_le_droit, annulation_par_gerant, roles_du_droit
+    from utils.roles import is_logistics_role
+
+    role = (user or {}).get("role")
+    if is_logistics_role(role):
+        annulation = annulation_par_gerant(user["_id"])
+    elif role == "caissier":
+        annulation = a_le_droit(user, "ventes.annuler", magasin)
+    else:
+        annulation = "caissier" in roles_du_droit(magasin, "ventes.annuler")
     return {
         "remises_autorisees": "caissier" in roles_du_droit(magasin, "ventes.remises_caisse"),
+        "annulation_autorisee": annulation,
         "delai_annulation_minutes": DELAI_ANNULATION_MINUTES,
     }
 
 
+def _booleen(data, cle):
+    if cle in (data or {}) and not isinstance(data[cle], bool):
+        raise ErreurCaisse(f"Indiquez « {cle} » : vrai ou faux.")
+    return (data or {}).get(cle)
+
+
 def maj_parametres(magasin_id, data):
-    if "remises_autorisees" not in (data or {}) or not isinstance(data["remises_autorisees"], bool):
-        raise ErreurCaisse("Indiquez « remises_autorisees » : vrai ou faux.")
+    """Réglages de l'admin pour les caissiers du magasin (remises, annulation dans les 15 minutes)."""
+    remises, annulation = _booleen(data, "remises_autorisees"), _booleen(data, "annulation_autorisee")
+    if remises is None and annulation is None:
+        raise ErreurCaisse("Indiquez « remises_autorisees » ou « annulation_autorisee » : vrai ou faux.")
     from services.permissions_service import enregistrer
+    changements = {}
+    if remises is not None:
+        changements["ventes.remises_caisse"] = {"caissier": remises}
+    if annulation is not None:
+        changements["ventes.annuler"] = {"caissier": annulation}
     magasin = MagasinModel.get_collection().find_one({"_id": ObjectId(str(magasin_id))})
-    enregistrer(magasin, {"ventes.remises_caisse": {"caissier": data["remises_autorisees"]}})
+    enregistrer(magasin, changements)
     return parametres_caisse(MagasinModel.get_collection().find_one({"_id": ObjectId(str(magasin_id))}))
+
+
+def maj_parametres_boutique(gerant, data):
+    """Choix du gérant pour SES caissiers : annuler une vente dans les 15 minutes, ou non."""
+    annulation = _booleen(data, "annulation_autorisee")
+    if annulation is None:
+        raise ErreurCaisse("Indiquez « annulation_autorisee » : vrai ou faux.")
+    reglages = dict(gerant.get("caisse_reglages") or {})
+    reglages["annulation_autorisee"] = annulation
+    UserModel.get_collection().update_one({"_id": ObjectId(str(gerant["_id"]))}, {"$set": {"caisse_reglages": reglages}})
+    gerant = UserModel.get_collection().find_one({"_id": ObjectId(str(gerant["_id"]))})
+    magasin = MagasinModel.get_collection().find_one({"_id": ObjectId(str(gerant["magasin_id"]))})
+    return parametres_caisse(magasin, gerant)
 
 
 # --------------------------------------------------------------------------- caissier d'un gérant
@@ -521,6 +563,14 @@ def serialiser_vente(vente, noms=None):
     vendeur_id = str(vente.get("caissier_id") or vente.get("livreur_id") or "")
     if vendeur_id not in noms:
         noms[vendeur_id] = _nom(UserModel.get_user_by_id(vendeur_id)) if ObjectId.is_valid(vendeur_id) else ""
+    # Délai d'annulation affiché seulement si le caissier a ce droit (refusé par défaut).
+    cle_droit = ("peut_annuler", vendeur_id)
+    if limite and cle_droit not in noms:
+        from services.permissions_service import a_le_droit
+        vendeur = UserModel.get_collection().find_one({"_id": ObjectId(vendeur_id)}) if ObjectId.is_valid(vendeur_id) else None
+        noms[cle_droit] = bool(vendeur) and (vendeur.get("role") != "caissier" or a_le_droit(vendeur, "ventes.annuler"))
+    if limite and not noms[cle_droit]:
+        limite = None
     return {
         "id": str(vente["_id"]),
         "numero": facture(vente["_id"]),
@@ -555,6 +605,12 @@ def serialiser_vente(vente, noms=None):
 def annuler_vente(user, vente_id, data):
     from services.livraison_service import supprimer_livraison_service
 
+    from services.permissions_service import a_le_droit
+
+    if not a_le_droit(user, "ventes.annuler"):
+        qui = "Votre gérant" if gerant_de(user) else "L'administrateur"
+        raise ErreurCaisse(f"{qui} n'autorise pas l'annulation des ventes à la caisse : demandez-lui d'annuler "
+                           "cette vente ou d'activer ce droit.", 403)
     vente = _vente_du_caissier(user, vente_id)
     limite = limite_annulation(vente)
     if not limite or datetime.utcnow() > limite:
@@ -783,3 +839,46 @@ def caissiers_du_magasin(magasin_id, gerant_id=None):
             "aujourdhui": jour,
         })
     return resultat
+
+
+def fiche_caissier(caissier):
+    """Identité et activité d'un caissier, pour l'admin, le manager ou son gérant (sans coûts d'achat)."""
+    from models.connexion_model import ConnexionModel
+
+    _, d, f, _, _ = fenetre("jour")
+    session = CaisseSessionModel.session_ouverte(caissier["_id"])
+    toutes = list(LivraisonModel.get_collection().find({"magasin_id": ObjectId(str(caissier["magasin_id"])),
+                                                         **_ventes_de(caissier["_id"])}))
+    valides = [v for v in toutes if not v.get("deleted_at")]
+    dates = [v["created_at"] for v in valides if v.get("created_at")]
+    connexion = next(iter(ConnexionModel.get_collection().find({"user_id": {"$in": [str(caissier["_id"]), caissier["_id"]]}})
+                          .sort("timestamp", -1).limit(1)), None)
+    sessions = CaisseSessionModel.lister(caissier["magasin_id"], str(caissier["_id"]), "fermee", None, None)
+    ecarts = [_num(s.get("ecart")) for s in sessions if s.get("ecart") is not None]
+    gerant = UserModel.get_user_by_id(str(caissier["gerant_id"])) if caissier.get("gerant_id") else None
+    return {
+        "id": str(caissier["_id"]),
+        "nom": _nom(caissier),
+        "prenom": caissier.get("first_name"),
+        "nom_famille": caissier.get("name"),
+        "email": caissier.get("email"),
+        "telephone": caissier.get("telephone"),
+        "sexe": caissier.get("sexe"),
+        "actif": bool(caissier.get("is_active")),
+        "cree_le": _iso_utc(caissier.get("created_at")),
+        "derniere_connexion": _iso_utc(connexion.get("timestamp")) if connexion else None,
+        "gerant": {"id": str(gerant["_id"]), "nom": _nom(gerant)} if gerant else None,
+        "session": serialiser_session(session) if session else None,
+        "aujourdhui": _kpis(_ventes_periode(caissier["_id"], caissier["magasin_id"], d, f)),
+        "depuis_creation": {
+            **_kpis(valides),
+            "encaisse": _arrondi(sum(_num(v.get("montant_paye")) for v in valides)),
+            "reste_du": _arrondi(sum(max(_num(v.get("montant_total")) - _num(v.get("montant_paye")), 0) for v in valides)),
+            "annulations": len(toutes) - len(valides),
+            "premiere_vente": _iso_utc(min(dates)) if dates else None,
+            "derniere_vente": _iso_utc(max(dates)) if dates else None,
+            "sessions_fermees": len(sessions),
+            "sessions_avec_ecart": sum(1 for e in ecarts if abs(e) >= 1),
+            "ecart_total": _arrondi(sum(ecarts)),
+        },
+    }

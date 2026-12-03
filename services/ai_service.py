@@ -12,7 +12,8 @@ from datetime import datetime
 from models.chat_conversation_model import ChatConversationModel
 from models.chat_message_model import ChatMessageModel
 from services.ia_contexte import (
-    IAErreur, IANonConfiguree, appeler_ia, client_ia, date_locale_texte, faits_en_texte, faits_utilisateur,
+    IAErreur, IANonConfiguree, appeler_ia, client_ia, date_locale_texte, donnees_completes, faits_en_texte,
+    faits_utilisateur,
 )
 
 DUREE_CACHE_ANALYSE = 15 * 60  # secondes : une analyse coûte, on ne la refait pas à chaque clic
@@ -62,8 +63,12 @@ Ton encourageant et professionnel. Réponds en français, en Markdown, avec ces 
 250 mots maximum."""
 
 CONSIGNES_CHAT = """Tu es l'assistant de Lumistock, logiciel de gestion de stock et de ventes. Tu aides {role} du magasin à comprendre ses données et à décider.
-Règles : réponds en français, de façon concise et professionnelle ; appuie-toi uniquement sur les données ci-dessous ;
-si la réponse n'y figure pas, dis-le et indique où la trouver dans l'application (Tableau de bord, Articles, Clients, Rapports, Comptabilité).
+Règles : réponds en français, de façon concise et professionnelle ; appuie-toi uniquement sur les données ci-dessous.
+Elles contiennent le stock article par article, les ventes d'hier et d'aujourd'hui en détail et les chiffres de la période : cherche-y la réponse avant de dire qu'elle manque.
+Si une question porte sur une journée, utilise la journée correspondante, pas les chiffres des 30 jours.
+Pour une question de gain ou de perte sur une période, utilise le bloc « PÉRIODE DEMANDÉE » ou le résultat du mois cité :
+donne le résultat net, dis clairement s'il s'agit d'un gain ou d'une perte, et explique-le (marge brute, charges, impôt).
+Si la réponse n'y figure vraiment pas, dis-le et indique où la trouver dans l'application (Tableau de bord, Articles, Clients, Rapports, Comptabilité).
 N'invente jamais de chiffre. Écris chaque montant en entier, tel qu'il figure dans les données, avec un espace entre les milliers, suivi de la devise (ex. 20 283 512 FCFA ; 620 000 FCFA). N'abrège jamais : pas de « M », « k », « millions » ni « mille ».
 Utilise le Markdown pour les listes et les tableaux courts.
 
@@ -157,7 +162,7 @@ class AIService:
             historique = ChatMessageModel.get_conversation_history(conversation_id, limit=HISTORIQUE_MAX)
 
         role = {"admin": "l'administrateur", "manager": "le manager", "caissier": "un caissier"}.get(user.get("role"), "un gérant")
-        consignes = CONSIGNES_CHAT.format(role=role, date=date_locale_texte(), faits=faits_en_texte(faits_utilisateur(user)))
+        consignes = CONSIGNES_CHAT.format(role=role, date=date_locale_texte(), faits=donnees_completes(user, message))
         reponse = appeler_ia(
             [{"role": "system", "content": consignes}, *historique, {"role": "user", "content": message}],
             temperature=0.4,

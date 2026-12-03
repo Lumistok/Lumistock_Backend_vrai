@@ -10,11 +10,25 @@ def cle_ean13(douze_chiffres):
     return str((10 - total % 10) % 10)
 
 
+# Chiffres tapés sans Maj sur un clavier AZERTY (lecteur réglé en QWERTY) : &é"'(-è_çà = 1234567890.
+_CHIFFRES_AZERTY = {"&": "1", "é": "2", '"': "3", "'": "4", "(": "5", "-": "6", "è": "7", "_": "8", "ç": "9", "à": "0"}
+
+
 def normaliser_code_barre(code):
-    """Code tel qu'il est enregistré : sans espaces autour, None si vide."""
+    """Code tel qu'il est enregistré : sans espaces autour, None si vide.
+
+    Un code déformé par le clavier AZERTY (« èààà614155 ») est remis en chiffres
+    (« 7000614155 ») : sinon le même article, scanné plus tard proprement, ne serait
+    pas reconnu. Un code qui contient d'autres caractères (lettres…) est gardé tel quel.
+    """
     if code is None:
         return None
     code = str(code).strip()
+    # Le tiret seul ne suffit pas : « 2024-001 » est un vrai code.
+    if code and any(c in _CHIFFRES_AZERTY and c != "-" for c in code):
+        chiffres = "".join(_CHIFFRES_AZERTY.get(c, c) for c in code)
+        if chiffres.isdigit():
+            code = chiffres
     return code or None
 
 
@@ -169,10 +183,11 @@ class ProduitModel:
             return False
         for produit in ProduitModel.get_all_by_magasin(magasin_id):
             meme_produit = str(produit["_id"]) == str(exclude_id)
-            if produit.get("code_barre") == code and not (meme_produit and exclude_cond_id is None):
+            # Codes comparés normalisés : un ancien code enregistré déformé compte aussi.
+            if normaliser_code_barre(produit.get("code_barre")) == code and not (meme_produit and exclude_cond_id is None):
                 return True
             for cond in produit.get("conditionnements") or []:
-                if cond.get("code_barre") != code:
+                if normaliser_code_barre(cond.get("code_barre")) != code:
                     continue
                 if meme_produit and exclude_cond_id is not None and str(cond.get("_id")) == str(exclude_cond_id):
                     continue
@@ -569,10 +584,15 @@ class ProduitModel:
             })
             if produit:
                 return produit, None
-        for produit in ProduitModel.get_all_by_magasin(magasin_id):
+        produits = ProduitModel.get_all_by_magasin(magasin_id)
+        for produit in produits:
             for cond in produit.get("conditionnements") or []:
-                if cond.get("code_barre") in variantes:
+                if normaliser_code_barre(cond.get("code_barre")) in variantes:
                     return produit, cond
+        # Code enregistré avant la correction du clavier (« èààà614155 ») : comparé une fois remis en chiffres.
+        for produit in produits:
+            if normaliser_code_barre(produit.get("code_barre")) in variantes:
+                return produit, None
         return None, None
 
     @staticmethod

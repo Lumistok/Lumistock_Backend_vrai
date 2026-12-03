@@ -186,6 +186,15 @@ def create_app(config=None):
             return jsonify({"error": "Accès réservé : un caissier n'a accès qu'à sa caisse."}), 403
         return None
 
+    # Les réponses JSON de l'API changent à chaque opération (stock, ventes…) : ni le
+    # navigateur ni un proxy ne doivent les garder, sinon un article créé n'apparaît
+    # qu'après plusieurs actualisations.
+    @app.after_request
+    def _pas_de_cache_api(response):
+        if response.mimetype == "application/json" and "Cache-Control" not in response.headers:
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     # Envois programmés et relances automatiques de la messagerie clients.
     from services import messagerie_planification
 

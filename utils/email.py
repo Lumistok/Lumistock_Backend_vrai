@@ -22,7 +22,8 @@ from utils.heure import maintenant as heure_magasin
 
 
 # Valeurs d'exemple du .env : à remplacer par le vrai mot de passe d'application.
-_MOTS_DE_PASSE_EXEMPLE = {"", "TON_MOT_DE_PASSE_APPLICATION", "votre_mot_de_passe", "changeme"}
+_MOTS_DE_PASSE_EXEMPLE = {"", "TON_MOT_DE_PASSE_APPLICATION", "votre_mot_de_passe", "changeme",
+                          "mot-de-passe-application", "mot-de-passe-de-la-boite"}
 
 
 def _envoyer(msg, to_email):
@@ -31,13 +32,19 @@ def _envoyer(msg, to_email):
     if mot_de_passe in _MOTS_DE_PASSE_EXEMPLE:
         current_app.logger.error(
             "Email non envoyé à %s : EMAIL_HOST_PASSWORD n'est pas renseigné dans backend/.env "
-            "(pour Gmail : mot de passe d'application de 16 caractères, voir myaccount.google.com/apppasswords).",
+            "(mot de passe de la boîte mail de l'expéditeur).",
             to_email)
         return False
     try:
         # Délai maximum : un serveur mail injoignable ne bloque pas la requête.
-        with smtplib.SMTP(current_app.config["EMAIL_HOST"], current_app.config["EMAIL_PORT"], timeout=15) as server:
-            if current_app.config["EMAIL_USE_TLS"]:
+        cfg = current_app.config
+        # Port 465 : connexion chiffrée dès l'ouverture (SSL) ; port 587 : STARTTLS.
+        if cfg.get("EMAIL_USE_SSL"):
+            connexion = smtplib.SMTP_SSL(cfg["EMAIL_HOST"], cfg["EMAIL_PORT"], timeout=15)
+        else:
+            connexion = smtplib.SMTP(cfg["EMAIL_HOST"], cfg["EMAIL_PORT"], timeout=15)
+        with connexion as server:
+            if not cfg.get("EMAIL_USE_SSL") and cfg.get("EMAIL_USE_TLS"):
                 server.starttls()
             server.login(current_app.config["EMAIL_HOST_USER"], current_app.config["EMAIL_HOST_PASSWORD"])
             server.send_message(msg)
@@ -45,8 +52,8 @@ def _envoyer(msg, to_email):
         return True
     except smtplib.SMTPAuthenticationError as e:
         current_app.logger.error(
-            "Email non envoyé à %s : identifiants refusés par le serveur mail (%s). Pour Gmail, utilisez un "
-            "mot de passe d'application (validation en deux étapes activée), pas le mot de passe du compte.",
+            "Email non envoyé à %s : identifiants refusés par le serveur mail (%s). Vérifiez "
+            "EMAIL_HOST_USER (adresse complète) et EMAIL_HOST_PASSWORD dans backend/.env.",
             to_email, e)
         return False
     except Exception as e:
@@ -182,15 +189,15 @@ _LIENS = {
         "sujet": "Activez votre compte Lumistock",
         "titre": "Bienvenue sur Lumistock",
         "introduction": "Un compte {role} a été créé pour vous{magasin}. "
-                        "Cliquez sur le bouton ci-dessous pour choisir votre mot de passe et accéder à votre espace.",
-        "bouton": "Choisir mon mot de passe",
+                        "Cliquez sur le bouton ci-dessous pour créer votre mot de passe et accéder à votre espace.",
+        "bouton": "Créer mon mot de passe",
     },
     "reset": {
         "sujet": "Réinitialisation de votre mot de passe - Lumistock",
         "titre": "Réinitialisation du mot de passe",
         "introduction": "Une réinitialisation de votre mot de passe a été demandée. "
-                        "Cliquez sur le bouton ci-dessous pour en choisir un nouveau.",
-        "bouton": "Choisir un nouveau mot de passe",
+                        "Cliquez sur le bouton ci-dessous pour créer votre nouveau mot de passe.",
+        "bouton": "Créer mon mot de passe",
     },
 }
 
