@@ -133,6 +133,5 @@ make build
 
 👨‍💻 Auteurs
 
-Développé par l’équipe Dev de Klivar
 Un projet conçu avec passion pour une logistique plus fluide et intelligente.
 🌐 Dépôt GitHub
