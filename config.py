@@ -65,6 +65,9 @@ class Config:
     EMAIL_HOST = os.getenv("EMAIL_HOST")
     EMAIL_PORT = int(os.getenv("EMAIL_PORT", 587))
     EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
+    # SSL direct (port 465) : certains serveurs n'acceptent pas STARTTLS sur 587.
+    # Activé par défaut quand EMAIL_PORT=465.
+    EMAIL_USE_SSL = parse_bool(os.getenv("EMAIL_USE_SSL"), EMAIL_PORT == 465)
     EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
     EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
     MAIL_SENDER = os.getenv("MAIL_SENDER")

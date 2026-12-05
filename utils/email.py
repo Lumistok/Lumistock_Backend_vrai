@@ -30,8 +30,11 @@ def _envoyer(msg, to_email):
         return False
     try:
         # Délai maximum : un serveur mail injoignable ne bloque pas la requête.
-        with smtplib.SMTP(current_app.config["EMAIL_HOST"], current_app.config["EMAIL_PORT"], timeout=15) as server:
-            if current_app.config["EMAIL_USE_TLS"]:
+        hote, port = current_app.config["EMAIL_HOST"], current_app.config["EMAIL_PORT"]
+        ssl_direct = current_app.config.get("EMAIL_USE_SSL", port == 465)
+        connexion = smtplib.SMTP_SSL(hote, port, timeout=15) if ssl_direct else smtplib.SMTP(hote, port, timeout=15)
+        with connexion as server:
+            if not ssl_direct and current_app.config["EMAIL_USE_TLS"]:
                 server.starttls()
             server.login(current_app.config["EMAIL_HOST_USER"], current_app.config["EMAIL_HOST_PASSWORD"])
             server.send_message(msg)
