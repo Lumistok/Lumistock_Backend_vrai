@@ -7,6 +7,7 @@ from bson import ObjectId
 from datetime import datetime, timedelta
 from extensions import db
 from models.user_model import UserModel
+from models.magasin_model import MagasinModel
 from models.client_model import ClientModel
 from models.produit_model import ProduitModel
 from models.stock_livreur_model import StockLivreurModel
@@ -17,6 +18,9 @@ from utils.jwt_token import generate_token  # JWT utilitaire
 def setup_livreur_and_client(app):
     with app.app_context():
         magasin_id = "662c0cbf6b5a4a1f25facc22"
+        # Magasin actif : sans lui, le contrôle des jetons (app.py) refuse la requête.
+        if not MagasinModel.get_collection().find_one({"_id": ObjectId(magasin_id)}):
+            MagasinModel.get_collection().insert_one({"_id": ObjectId(magasin_id), "nom": "Magasin test", "is_active": True})
 
         # Création du livreur
         livreur_id = UserModel.create_livreur(
