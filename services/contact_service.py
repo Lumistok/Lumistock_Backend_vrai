@@ -17,7 +17,7 @@ from flask import current_app
 from extensions import db
 
 SUJETS = {
-    "demonstration": "Découvrir Lumistock / démonstration",
+    "demonstration": "Découvrir Lumistok / démonstration",
     "tarifs": "Tarifs et licence",
     "inscription": "Inscription d'un magasin",
     "support": "Aide sur l'application",
@@ -182,16 +182,16 @@ def supprimer(message_id):
 
 def _email_reponse(doc, texte, signature):
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"Re : votre message à Lumistock — {SUJETS.get(doc.get('sujet'), 'Contact')}"
+    msg["Subject"] = f"Re : votre message à Lumistok — {SUJETS.get(doc.get('sujet'), 'Contact')}"
     msg["From"] = current_app.config.get("MAIL_SENDER")
     msg["To"] = doc["email"]
     citation = "\n".join(f"> {ligne}" for ligne in (doc.get("message") or "").splitlines())
-    plain = f"Bonjour {doc.get('nom')},\n\n{texte}\n\n{signature}\nL'équipe Lumistock\n\n---\nVotre message :\n{citation}\n"
+    plain = f"Bonjour {doc.get('nom')},\n\n{texte}\n\n{signature}\nL'équipe Lumistok\n\n---\nVotre message :\n{citation}\n"
     html = (
         '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#0f172a;max-width:600px">'
         f"<p>Bonjour {escape(doc.get('nom') or '')},</p>"
         f"<p>{escape(texte).replace(chr(10), '<br>')}</p>"
-        f"<p>{escape(signature)}<br>L'équipe Lumistock</p>"
+        f"<p>{escape(signature)}<br>L'équipe Lumistok</p>"
         '<hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0">'
         '<p style="color:#64748b;font-size:13px">Votre message :</p>'
         f'<blockquote style="margin:0;padding-left:12px;border-left:3px solid #3b1558;color:#64748b;font-size:13px">'

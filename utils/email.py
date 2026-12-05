@@ -90,14 +90,14 @@ def lien_frontend(chemin):
 # Textes des deux types de lien.
 _LIENS = {
     "invitation": {
-        "sujet": "Activez votre compte Lumistock",
-        "titre": "Bienvenue sur Lumistock",
+        "sujet": "Activez votre compte Lumistok",
+        "titre": "Bienvenue sur Lumistok",
         "introduction": "Un compte {role} a été créé pour vous{magasin}. "
                         "Cliquez sur le bouton ci-dessous pour choisir votre mot de passe et accéder à votre espace.",
         "bouton": "Choisir mon mot de passe",
     },
     "reset": {
-        "sujet": "Réinitialisation de votre mot de passe - Lumistock",
+        "sujet": "Réinitialisation de votre mot de passe - Lumistok",
         "titre": "Réinitialisation du mot de passe",
         "introduction": "Une réinitialisation de votre mot de passe a été demandée. "
                         "Cliquez sur le bouton ci-dessous pour en choisir un nouveau.",
@@ -142,7 +142,7 @@ def send_lien_compte_email(to_email, type_lien, token, prenom="", role="", magas
         f"Bonjour {prenom},\n\n{introduction}\n\n{lien}\n\n"
         f"Ce lien est personnel, ne fonctionne qu'une seule fois et expire dans {duree}.\n"
         "Si vous n'êtes pas à l'origine de cette demande, ignorez cet email.\n\n"
-        "L’équipe Lumistock."
+        "L’équipe Lumistok."
     )
     msg.attach(MIMEText(plain_text, "plain"))
     if html_content:
@@ -162,7 +162,7 @@ def send_registration_pending_email(to_email, store_name):
         html_content = f"<p>Votre magasin {store_name} est en attente de validation.</p>"
 
     msg = MIMEMultipart("alternative")
-    msg["Subject"] = "Inscription en attente de validation - Lumistock"
+    msg["Subject"] = "Inscription en attente de validation - Lumistok"
     msg["From"] = current_app.config["MAIL_SENDER"]
     msg["To"] = to_email
 
@@ -176,7 +176,7 @@ def send_registration_pending_email(to_email, store_name):
 
     Merci de votre patience.
 
-    L’équipe Lumistock.
+    L’équipe Lumistok.
     """
 
     msg.attach(MIMEText(plain_text, "plain"))
