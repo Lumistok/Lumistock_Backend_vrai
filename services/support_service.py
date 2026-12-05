@@ -1,8 +1,8 @@
 """Support interne : conversations entre l'administrateur d'un magasin et le
-staff Lumistock (super-admin).
+staff Lumistok (super-admin).
 
 - Les deux côtés peuvent ouvrir une conversation : l'administrateur écrit à
-  « l'équipe Lumistock » (tout le staff la voit), le staff choisit
+  « l'équipe Lumistok » (tout le staff la voit), le staff choisit
   l'administrateur à qui il écrit.
 - Chaque conversation a un sujet, un statut (ouverte / fermee) et un compteur
   de messages non lus de chaque côté. Écrire dans une conversation fermée la
@@ -26,7 +26,7 @@ STATUTS = {"ouverte": "Ouverte", "fermee": "Fermée"}
 TEXTE_MAX = 4000
 SUJET_MAX = 150
 ABSENCE_AVANT_EMAIL = timedelta(minutes=2)  # le destinataire n'a pas regardé la conversation depuis…
-NOM_EQUIPE = "Équipe Lumistock"
+NOM_EQUIPE = "Équipe Lumistok"
 
 
 class ErreurSupport(ValueError):
@@ -91,7 +91,7 @@ def serialiser_message(m):
 
 def _email_admin(admin_id):
     """E-mail de l'administrateur de la conversation (None si introuvable).
-    Celui du personnel Lumistock n'est jamais envoyé aux magasins."""
+    Celui du personnel Lumistok n'est jamais envoyé aux magasins."""
     if not admin_id or not ObjectId.is_valid(str(admin_id)):
         return None
     admin = db.tables.users.find_one({"_id": ObjectId(str(admin_id))})
@@ -289,13 +289,13 @@ def _email(conv, auteur_nom, texte, destinataire_email, pour, nouvelle):
     lien = lien_frontend(f"{chemin}?c={conv['_id']}")
     origine = f"{auteur_nom} ({conv.get('magasin_nom') or 'magasin'})" if pour == "staff" else f"{auteur_nom}, {NOM_EQUIPE}"
     titre = "Nouvelle conversation" if nouvelle else "Nouveau message"
-    sujet = f"{titre} : {conv.get('sujet')} — Lumistock"
+    sujet = f"{titre} : {conv.get('sujet')} — Lumistok"
     extrait = texte if len(texte) <= 600 else texte[:600] + "…"
-    plain = f"Bonjour,\n\n{origine} vous a écrit sur Lumistock (« {conv.get('sujet')} ») :\n\n{extrait}\n\nRépondre : {lien}\n"
+    plain = f"Bonjour,\n\n{origine} vous a écrit sur Lumistok (« {conv.get('sujet')} ») :\n\n{extrait}\n\nRépondre : {lien}\n"
     html = (
         f'<h1 style="margin:0 0 18px;font-family:Arial,sans-serif;font-size:22px;line-height:28px;color:#0F172A">{titre}</h1>'
         f"<p style=\"margin:0 0 14px\">Bonjour,</p><p style=\"margin:0 0 14px\"><strong>{escape(origine)}</strong> "
-        f"vous a écrit sur Lumistock (« {escape(conv.get('sujet') or '')} ») :</p>"
+        f"vous a écrit sur Lumistok (« {escape(conv.get('sujet') or '')} ») :</p>"
         '<blockquote style="margin:0;padding:14px 18px;border-left:3px solid #3b0764;background:#FAF5FF;'
         'border-radius:6px;color:#334155;font-size:15px;line-height:23px">'
         f"{escape(extrait).replace(chr(10), '<br>')}</blockquote>"
