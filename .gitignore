@@ -308,3 +308,6 @@ uploads/
 
 # Cache des quartiers OpenStreetMap
 cache/
+
+# Files uploaded by users (supplier invoice attachments), created at runtime
+private/
