@@ -14,7 +14,7 @@ from bson import ObjectId
 from extensions import db
 
 SUJETS = {
-    "demonstration": "Découvrir Lumistock / démonstration",
+    "demonstration": "Découvrir Lumistok / démonstration",
     "tarifs": "Tarifs et licence",
     "inscription": "Inscription d'un magasin",
     "support": "Aide sur l'application",
@@ -180,13 +180,13 @@ def supprimer(message_id):
 def _email_reponse(doc, texte, signature):
     from utils.email import habiller, message_email
 
-    sujet = f"Re : votre message à Lumistock — {SUJETS.get(doc.get('sujet'), 'Contact')}"
+    sujet = f"Re : votre message à Lumistok — {SUJETS.get(doc.get('sujet'), 'Contact')}"
     citation = "\n".join(f"> {ligne}" for ligne in (doc.get("message") or "").splitlines())
-    plain = f"Bonjour {doc.get('nom')},\n\n{texte}\n\n{signature}\nL'équipe Lumistock\n\n---\nVotre message :\n{citation}\n"
+    plain = f"Bonjour {doc.get('nom')},\n\n{texte}\n\n{signature}\nL'équipe Lumistok\n\n---\nVotre message :\n{citation}\n"
     html = (
         f"<p style=\"margin:0 0 16px\">Bonjour {escape(doc.get('nom') or '')},</p>"
         f"<p style=\"margin:0 0 16px\">{escape(texte).replace(chr(10), '<br>')}</p>"
-        f"<p style=\"margin:0\">{escape(signature)}<br><strong style=\"color:#3b0764\">L'équipe Lumistock</strong></p>"
+        f"<p style=\"margin:0\">{escape(signature)}<br><strong style=\"color:#3b0764\">L'équipe Lumistok</strong></p>"
         '<hr style="border:none;border-top:1px solid #EDE9F2;margin:28px 0 20px">'
         '<p style="margin:0 0 8px;color:#64748b;font-size:13px">Votre message :</p>'
         '<blockquote style="margin:0;padding:12px 16px;border-left:3px solid #3b0764;background:#FAF5FF;'
