@@ -22,7 +22,7 @@ Jinja2
 jsonschema
 jsonschema-specifications
 MarkupSafe
-marshmallow>=3.20,<4
+marshmallow>=4.4.0,<5
 mistune
 numpy
 openpyxl
