@@ -49,4 +49,4 @@ tzdata
 Werkzeug
 APScheduler
 groq
-edge-tts>=7.3.1  # les versions plus anciennes sont refusées par le service vocal Microsoft (erreur 403)
+edge-tts>=7.4.2  # les versions plus anciennes sont refusées par le service vocal Microsoft (erreur 403)
