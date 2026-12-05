@@ -6,9 +6,9 @@ from extensions import db
 
 
 """
-Ce modèle permet de gérer les produits disponibles dans le stock d’un livreur.
+Ce modèle permet de gérer les articles disponibles dans le stock d’un livreur.
 
-Il permet d’ajouter ou retirer des quantités, ainsi que de récupérer la liste ou une quantité spécifique d’un produit.
+Il permet d’ajouter ou retirer des quantités, ainsi que de récupérer la liste ou une quantité spécifique d’un article.
 
 Lorsqu’un livreur fait une livraison, les quantités sont diminuées ici, et le stock du magasin avait déjà été diminué lors de l’approvisionnement.
 """
@@ -93,6 +93,39 @@ class StockLivreurModel:
         })
         return stock["quantite"] if stock else 0
     
+    @staticmethod
+    def reserver(livreur_id, quantites):
+        """Retire du stock du gérant, de façon atomique, les quantités {produit_id: quantité}.
+
+        Chaque retrait n'a lieu que si le stock suffit ENCORE au moment de
+        l'écriture : le gérant et ses caissiers ne peuvent pas vendre deux fois
+        la même dernière unité. Si un article manque, ce qui a déjà été retiré
+        est remis et son nom est renvoyé.
+
+        :return: None si tout est réservé, sinon le nom de l'article insuffisant.
+        """
+        collection = StockLivreurModel.get_collection()
+        reserves = {}
+        for produit_id, quantite in quantites.items():
+            resultat = collection.find_one_and_update(
+                {"livreur_id": ObjectId(livreur_id), "produit_id": ObjectId(produit_id), "quantite": {"$gte": quantite}},
+                {"$inc": {"quantite": -quantite}},
+            )
+            if resultat is None:
+                StockLivreurModel.liberer(livreur_id, reserves)
+                from models.produit_model import ProduitModel
+                return (ProduitModel.get_by_id(str(produit_id)) or {}).get("nom") or "Article"
+            reserves[produit_id] = quantite
+        return None
+
+    @staticmethod
+    def liberer(livreur_id, quantites):
+        """Remet dans le stock du gérant des quantités réservées par ``reserver``."""
+        for produit_id, quantite in quantites.items():
+            StockLivreurModel.get_collection().update_one(
+                {"livreur_id": ObjectId(livreur_id), "produit_id": ObjectId(produit_id)},
+                {"$inc": {"quantite": quantite}})
+
     # Retitrer des produit livré du stock du livreur
 
     @staticmethod
@@ -145,12 +178,12 @@ class StockLivreurModel:
         stock = StockLivreurModel.get_collection().find_one(filtre)
 
         if not stock:
-            raise Exception(f"Produit {produit_id} non trouvé dans le stock du livreur {livreur_id}")
+            raise Exception(f"Article {produit_id} non trouvé dans le stock du livreur {livreur_id}")
 
         nouvelle_quantite = stock["quantite"] - quantite
 
         if nouvelle_quantite < 0:
-            raise Exception(f"Stock insuffisant pour le produit {produit_id} chez le livreur {livreur_id}")
+            raise Exception(f"Stock insuffisant pour l'article {produit_id} chez le livreur {livreur_id}")
 
         if nouvelle_quantite == 0:
             StockLivreurModel.get_collection().delete_one({"_id": stock["_id"]})

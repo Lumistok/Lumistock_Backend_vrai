@@ -43,8 +43,10 @@ class LivraisonModel:
 
         # Réductions commerciales (rabais, remise, ristourne) en cascade
         from services.reductions_service import appliquer_reductions
-        montant_brut = round(montant_total, 2)
-        from services.tva_service import decimales_magasin
+        # Montant des articles arrondi à l'unité de la devise (le franc CFA n'a
+        # pas de centimes : 2 palettes à 1 700/6 la bouteille = 3 400, pas 3 399,99).
+        from services.tva_service import arrondir, decimales_magasin
+        montant_brut = arrondir(montant_total, decimales_magasin(data.get("magasin_id")))
         reductions, total_reductions = appliquer_reductions(
             data.get("reductions"), montant_brut, decimales_magasin(data.get("magasin_id")))
         montant_total = round(montant_brut - total_reductions, 2)
@@ -109,9 +111,14 @@ class LivraisonModel:
             if data.get("action_manager") == True:
                 ristourne = montant_total - montant_paye
                 have_ristourne = True
-                statut_paiement = "partiellement payé" 
+                statut_paiement = "partiellement payé"
             else:
                 statut_paiement = "partiellement payé"
+        elif montant_paye <= 0 and montant_total > 0:
+            # « payé » demandé sans rien encaisser : la vente était enregistrée
+            # comme réglée alors qu'aucun argent n'était reçu.
+            raise VenteRefusee("Aucun montant encaissé : indiquez la somme reçue, ou choisissez "
+                               "« non payé » pour une vente à crédit.")
         else:
             statut_paiement = "payé"
             montant_paye = montant_total
@@ -124,6 +131,12 @@ class LivraisonModel:
         # les encaissements (caisse, rapports) le comptent.
         if len(paiements) == 1 and paiements[0].get("montant") in (None, "") and statut_paiement == "payé":
             paiements = [{**paiements[0], "montant": montant_total}]
+        # Argent reçu sans détail des paiements (seulement « montant_paye », ou
+        # rien du tout = payé comptant) : il est inscrit comme un paiement, sinon
+        # les encaissements (caisse, rapports) ne le comptaient pas.
+        elif not paiements and montant_paye_manuel > 0:
+            paiements = [{"methode": data.get("methode_paiement") or "cash",
+                          "montant": round(min(montant_paye_manuel, montant_total), 2)}]
 
         # L'argent inscrit doit être celui gardé : la monnaie rendue n'est pas un
         # encaissement. Un trop-perçu serait compté dans les encaissements
@@ -190,6 +203,10 @@ class LivraisonModel:
             livraison["vendeur_role"] = data["vendeur_role"]
         if data.get("session_caisse_id"):
             livraison["session_caisse_id"] = ObjectId(data["session_caisse_id"])
+        # Caissier qui a encaissé. Pour le caissier d'un gérant, livreur_id reste le
+        # gérant (le stock vendu est le sien) et caissier_id désigne la caissière.
+        if data.get("caissier_id"):
+            livraison["caissier_id"] = ObjectId(data["caissier_id"])
 
         result = LivraisonModel.get_collection().insert_one(livraison)
         if livraison["have_ristourne"]:
@@ -238,7 +255,7 @@ class LivraisonModel:
        
 
     @staticmethod
-    def get_all_livraisons(magasin_id=None, livreur_id=None):
+    def get_all_livraisons(magasin_id=None, livreur_id=None, caissier_id=None):
         if magasin_id is None:
             try:
                 data = inject_magasin_id({})
@@ -249,7 +266,11 @@ class LivraisonModel:
         query = {"magasin_id": ObjectId(magasin_id), "deleted_at": {"$exists": False}}
         if livreur_id:
             query["livreur_id"] = ObjectId(livreur_id)
-            
+        if caissier_id:
+            # Ventes d'un caissier : les siennes (stock du magasin) et celles faites
+            # pour le gérant auquel il est rattaché (caissier_id).
+            query["$or"] = [{"livreur_id": ObjectId(caissier_id)}, {"caissier_id": ObjectId(caissier_id)}]
+
         return list(LivraisonModel.get_collection().find(query))
 
        

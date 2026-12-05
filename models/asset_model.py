@@ -3,6 +3,7 @@
 from bson import ObjectId
 from datetime import datetime
 from extensions import db
+from utils.heure import maintenant as heure_magasin, aware_vers_local
 
 CHAMPS_MODIFIABLES = ("nom", "valeur_achat", "valeur_residuelle", "date_achat", "duree_vie_annees",
                       "categorie", "description", "mode_paiement", "montant_tva", "residuelle_auto", "fournisseur",
@@ -28,7 +29,7 @@ def _sans_fuseau(valeur):
     if isinstance(valeur, datetime):
         # Date avec fuseau (ex. « …Z » envoyé par le navigateur) : ramenée à
         # l'heure locale du magasin, sinon une date choisie le 16 tomberait le 15.
-        return valeur.astimezone().replace(tzinfo=None) if valeur.tzinfo else valeur
+        return aware_vers_local(valeur)
     return valeur
 
 
@@ -60,7 +61,7 @@ class AssetModel:
             "montant_tva": tva,
             "fournisseur": data.get("fournisseur") or "",
             "reference": data.get("reference") or "",
-            "date_achat": _sans_fuseau(data.get("date_achat")) or datetime.now(),
+            "date_achat": _sans_fuseau(data.get("date_achat")) or heure_magasin(),
             "duree_vie_annees": int(data["duree_vie_annees"]), # Durée d'amortissement
             "magasin_id": ObjectId(data["magasin_id"]),
             "categorie": categorie,  # informatique, mobilier, vehicule, equipement, autre
@@ -132,7 +133,7 @@ class AssetModel:
         actuel = AssetModel.get_for_magasin(asset_id, magasin_id)
         if not actuel:
             return None
-        date_cession = _sans_fuseau(date_cession) or datetime.now()
+        date_cession = _sans_fuseau(date_cession) or heure_magasin()
         if date_cession < _sans_fuseau(actuel.get("date_achat")):
             raise ValueError("La date de cession est antérieure à la date d'achat.")
         if float(prix_cession or 0) < 0:
@@ -184,14 +185,14 @@ class AssetModel:
 
     @staticmethod
     def amortissements_cumules(asset, date=None):
-        date = date or datetime.now()
+        date = date or heure_magasin()
         date_achat = _sans_fuseau(asset.get("date_achat"))
         return AssetModel.amortissement_entre(asset, date_achat, date) if date_achat else 0.0
 
     @staticmethod
     def valeur_nette(asset, date=None):
         """Valeur nette comptable (VNC) à la date."""
-        date = date or datetime.now()
+        date = date or heure_magasin()
         date_achat = _sans_fuseau(asset.get("date_achat"))
         if (date_achat and date_achat > date) or AssetModel.cede_avant(asset, date):
             return 0.0
@@ -200,7 +201,7 @@ class AssetModel:
     @staticmethod
     def calculate_monthly_depreciation(asset, target_date=None):
         """Dotation mensuelle linéaire (0 avant l'achat et une fois l'actif amorti)."""
-        target_date = target_date or datetime.now()
+        target_date = target_date or heure_magasin()
         date_achat = _sans_fuseau(asset.get("date_achat"))
         duree = int(asset.get("duree_vie_annees") or 0)
         if not date_achat or duree <= 0 or target_date < date_achat or target_date >= _ajouter_annees(date_achat, duree) \

@@ -124,12 +124,31 @@ def test_vente_client_de_passage_au_prix_catalogue(client, app, m):
     assert r.status_code == 201, r.get_json()
     vente = r.get_json()
     assert vente["montant_total"] == 600 and vente["reste"] == 0 and vente["client"]["passage"] is True
-    assert vente["numero"].startswith("FAC-") and vente["annulable_jusqua"]
+    # Annulation par le caissier refusée par défaut : aucun délai affiché.
+    assert vente["numero"].startswith("FAC-") and vente["annulable_jusqua"] is None
     assert stock(app, pid) == 18
     with app.app_context():
         doc = db.tables.livraisons.find_one({"_id": ObjectId(vente["id"])})
         assert doc["vendeur_role"] == "caissier" and str(doc["session_caisse_id"]) == session["id"]
         assert str(doc["livreur_id"]) == m["caissier"]
+
+
+def test_le_caissier_ne_change_pas_le_prix_d_un_conditionnement(client, app, m):
+    """Le prix négocié d'un conditionnement est réservé à l'admin et au manager :
+    à la caisse, le prix de la fiche s'applique."""
+    import json as _json
+    r = client.post("/produits", data={"nom": "Eau", "prix": "300", "prix_achat": "100", "quantite": "20", "unite": "u",
+                                       "conditionnements": _json.dumps([{"nom": "Pack", "facteur": 6, "prix_conditionnement": 1700}])},
+                    headers=h(m, "admin"), content_type="multipart/form-data")
+    pid = r.get_json()["produit_id"]
+    with app.app_context():
+        pack = str(db.tables.produits.find_one({"_id": ObjectId(pid)})["conditionnements"][0]["_id"])
+    ouvrir(client, m)
+    r = client.post("/caisse/ventes", json={
+        "produits": [{"produit_id": pid, "conditionnement_id": pack, "quantite_conditionnement": 1, "prix_conditionnement": 1500}],
+        "statut_paiement": "payé", "paiements": [{"methode": "cash", "montant": 1700}]}, headers=h(m, "caissier"))
+    assert r.status_code == 201, r.get_json()
+    assert r.get_json()["montant_total"] == 1700
 
 
 def test_pas_de_credit_pour_un_client_de_passage(client, app, m):
@@ -202,10 +221,31 @@ def test_reservation_atomique_du_stock(app, client, m):
 
 
 # --------------------------------------------------------------------------- annulation, paiements
-def test_annulation_par_le_caissier_sous_15_minutes(client, app, m):
+def autoriser_annulation(client, m, valeur=True):
+    r = client.put("/caisse/parametres", json={"annulation_autorisee": valeur}, headers=h(m, "admin"))
+    assert r.status_code == 200 and r.get_json()["annulation_autorisee"] is valeur, r.get_json()
+
+
+def test_annulation_par_le_caissier_refusee_par_defaut(client, app, m):
     pid = produit(client, m)
     ouvrir(client, m)
     vente = vendre(client, m, [{"produit_id": pid, "quantite": 2}]).get_json()
+    assert client.get("/caisse/parametres", headers=h(m, "admin")).get_json()["annulation_autorisee"] is False
+    assert client.get("/caisse/contexte", headers=h(m, "caissier")).get_json()["parametres"]["annulation_autorisee"] is False
+    for r in (client.post(f"/caisse/ventes/{vente['id']}/annuler", json={"motif": "Erreur"}, headers=h(m, "caissier")),
+              client.delete(f"/caisse/livraisons/{vente['id']}", json={"motif": "Erreur"}, headers=h(m, "caissier"))):
+        assert r.status_code == 403 and "administrateur" in r.get_json()["error"]
+    assert stock(app, pid) == 18
+    # Le manager ne peut pas changer ce réglage.
+    assert client.put("/caisse/parametres", json={"annulation_autorisee": True}, headers=h(m, "manager")).status_code == 403
+
+
+def test_annulation_par_le_caissier_sous_15_minutes(client, app, m):
+    pid = produit(client, m)
+    autoriser_annulation(client, m)
+    ouvrir(client, m)
+    vente = vendre(client, m, [{"produit_id": pid, "quantite": 2}]).get_json()
+    assert vente["annulable_jusqua"]
     assert stock(app, pid) == 18
     r = client.post(f"/caisse/ventes/{vente['id']}/annuler", json={}, headers=h(m, "caissier"))
     assert r.status_code == 400  # motif obligatoire
@@ -217,6 +257,7 @@ def test_annulation_par_le_caissier_sous_15_minutes(client, app, m):
 
 def test_annulation_refusee_apres_15_minutes(client, app, m):
     pid = produit(client, m)
+    autoriser_annulation(client, m)
     ouvrir(client, m)
     vente = vendre(client, m, [{"produit_id": pid, "quantite": 2}]).get_json()
     with app.app_context():
@@ -332,6 +373,7 @@ def test_l_assistant_ia_du_caissier_ne_voit_que_ses_chiffres(client, app, m):
 # --------------------------------------------------------------------------- écrans partagés avec l'admin
 def test_ecrans_admin_pour_le_caissier_sans_prix_d_achat(client, app, m):
     pid = produit(client, m)
+    autoriser_annulation(client, m)
     with app.app_context():
         db.tables.produits.update_one({"_id": ObjectId(pid)}, {"$set": {"code_barre": "123456789"}})
     stock = client.get("/caisse/stock_par_categorie", headers=h(m, "caissier"))
@@ -417,3 +459,35 @@ def test_en_tete_du_ticket_avec_les_mentions_legales(client, app, m):
         assert mag["rccm"] == "RC/YAO/2026/B/1234" and mag["niu"] == "M012345678901A"
         assert mag["telephone"] == "+237652478484" and mag["email"] == "compulec@compulec.com"
         assert mag["adresse_lignes"] == ["yaounde simbock, Biyem-Assi Carrefour", "rue-50AT25", "Yaoundé, Cameroun"]
+
+
+def test_statistiques_par_annee(client, m):
+    """Filtre « Année » : 12 mois, l'année précédente pour comparaison, années disponibles."""
+    from datetime import datetime as _dt
+    pid = produit(client, m)
+    ouvrir(client, m)
+    assert vendre(client, m, [{"produit_id": pid, "quantite": 2}]).status_code == 201
+    annee = _dt.now().year
+    r = client.get(f"/caisse/statistiques?periode=annee&annee={annee}", headers=h(m, "caissier"))
+    assert r.status_code == 200, r.get_json()
+    s = r.get_json()
+    assert s["periode"]["type"] == "annee" and s["periode"]["debut"].startswith(f"{annee}-01-01")
+    assert s["serie"]["granularite"] == "mois" and len(s["serie"]["points"]) == 12
+    assert s["kpis"]["ventes"] == 1 and annee in s["annees"]
+    assert sum(p["ventes"] for p in s["serie"]["points"]) == 1
+    # Année passée : aucune vente.
+    r = client.get(f"/caisse/statistiques?periode=annee&annee={annee - 1}", headers=h(m, "caissier")).get_json()
+    assert r["kpis"]["ventes"] == 0 and r["periode"]["debut"].startswith(f"{annee - 1}-01-01")
+
+
+def test_le_caissier_modifie_ses_propres_informations(client, app, m):
+    r = client.put("/users/me", json={"first_name": "Awa", "telephone": "+237690000009", "sexe": "Femme",
+                                      "fonction": "Caissière"}, headers=h(m, "caissier"))
+    assert r.status_code == 200, r.get_json()
+    moi = client.get("/users/me", headers=h(m, "caissier")).get_json()
+    assert moi["first_name"] == "Awa" and moi["telephone"] == "+237690000009" and moi["fonction"] == "Caissière"
+    # Ni son rôle ni son email de connexion.
+    assert client.put("/users/me", json={"role": "admin"}, headers=h(m, "caissier")).status_code == 400
+    assert client.put("/users/me", json={"email": "x@y.test"}, headers=h(m, "caissier")).status_code == 400
+    with app.app_context():
+        assert db.tables.users.find_one({"_id": ObjectId(m["caissier"])})["role"] == "caissier"

@@ -9,9 +9,10 @@ import unicodedata
 from decimal import Decimal, ROUND_HALF_UP
 
 from bson import ObjectId
+from utils.pays import devise_magasin, fuseau_magasin, indicatif_magasin
 
 # Monnaies sans centimes : les montants sont arrondis à l'unité (franc CFA…).
-DEVISES_SANS_DECIMALES = {"XAF", "XOF", "FCFA", "CFA", "KMF", "GNF", "RWF", "BIF", "DJF", "UGX", "XPF", "JPY", "KRW"}
+DEVISES_SANS_DECIMALES = {"XAF", "XOF", "FCFA", "CFA", "KMF", "GNF", "RWF", "BIF", "DJF", "UGX", "XPF", "JPY", "KRW", "CLP", "ISK", "PYG", "VND", "VUV"}
 
 
 def arrondir(montant, decimales=2):
@@ -72,11 +73,40 @@ def code_pays(magasin):
     code = str((magasin or {}).get("country_code") or "").strip().upper()
     if len(code) == 2:
         return code
-    return PAYS_VERS_CODE.get(_sans_accents((magasin or {}).get("pays")), "")
+    nom = _sans_accents((magasin or {}).get("pays")).replace("’", "'")
+    return PAYS_VERS_CODE.get(nom) or _noms_monde().get(nom, "")
+
+
+_NOMS_MONDE = None
+
+
+def _noms_monde():
+    """Nom anglais ou français (sans accents) -> code ISO, pour tous les pays du monde."""
+    global _NOMS_MONDE
+    if _NOMS_MONDE is None:
+        from utils.noms_pays import NOMS_PAYS
+
+        _NOMS_MONDE = {}
+        for code, noms in NOMS_PAYS.items():
+            for nom in noms:
+                _NOMS_MONDE.setdefault(_sans_accents(nom).replace("’", "'"), code)
+    return _NOMS_MONDE
+
+
+def taux_tva_magasin(magasin):
+    """Taux de TVA du magasin : celui saisi dans ses réglages fiscaux, sinon le taux
+    standard de son pays, sinon None (pays absent de la table : à saisir)."""
+    reglage = ((magasin or {}).get("fiscalite") or {}).get("taux_tva")
+    if reglage is not None:
+        try:
+            return float(reglage)
+        except (TypeError, ValueError):
+            pass
+    return TAUX_TVA.get(code_pays(magasin))
 
 
 def tva_du_magasin(magasin_id):
-    """{pays, code, taux} pour le magasin ; taux None si le pays est inconnu."""
+    """{pays, code, taux, decimales, devise, indicatif, fuseau_horaire} du magasin ; taux None si le pays est inconnu."""
     from models.magasin_model import MagasinModel
 
     magasin = None
@@ -86,8 +116,13 @@ def tva_du_magasin(magasin_id):
     return {
         "pays": (magasin or {}).get("pays") or code or None,
         "code": code or None,
-        "taux": TAUX_TVA.get(code),
-        "decimales": decimales_devise((magasin or {}).get("devise")),
+        "taux": taux_tva_magasin(magasin),
+        "decimales": decimales_devise(devise_magasin(magasin)),
+        # Monnaie, indicatif et fuseau : l'interface les affiche (montants,
+        # numéros de téléphone saisis sans indicatif).
+        "devise": devise_magasin(magasin),
+        "indicatif": indicatif_magasin(magasin),
+        "fuseau_horaire": fuseau_magasin(magasin),
     }
 
 
@@ -98,7 +133,7 @@ def decimales_magasin(magasin_id):
     if not magasin_id or not ObjectId.is_valid(str(magasin_id)):
         return 0
     magasin = MagasinModel.get_collection().find_one({"_id": ObjectId(str(magasin_id))})
-    return decimales_devise((magasin or {}).get("devise"))
+    return decimales_devise(devise_magasin(magasin))
 
 
 def calculer_tva(montant_ht, taux, decimales=2):
@@ -125,8 +160,8 @@ def tva_vente(livraison_ou_donnees, montant_ht, magasin_id=None):
         taux = info["taux"]
         if taux is None:
             raise ValueError(
-                "TVA impossible : le pays du magasin n'est pas renseigné ou son taux est inconnu "
-                "(Paramètres > Profil de l'entreprise)."
+                "TVA impossible : le pays du magasin n'est pas renseigné ou son taux est inconnu. "
+                "Saisissez le taux dans Finances > Impôts et taxes (réglages fiscaux)."
             )
     taux = float(taux)
     decimales = decimales_magasin(magasin_id or livraison_ou_donnees.get("magasin_id"))

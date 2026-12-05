@@ -29,6 +29,7 @@ from models.user_model import UserModel
 from models.image_staff_model import ImageStaffModel
 from bson import ObjectId
 from werkzeug.utils import secure_filename
+from utils.heure import maintenant as heure_magasin
 
 
 
@@ -671,7 +672,7 @@ def export_magasins_excel():
     buffer = export_magasins_to_excel(magasins)
 
     # Enregistrer temporairement
-    now = datetime.now().strftime("%Y%m%d_%H%M%S")
+    now = heure_magasin().strftime("%Y%m%d_%H%M%S")
     filename = f"magasins_{now}.xlsx"
     save_path = os.path.join(current_app.root_path, "exports")
     os.makedirs(save_path, exist_ok=True)

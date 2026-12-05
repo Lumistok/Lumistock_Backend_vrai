@@ -8,6 +8,7 @@ par une chaîne vide involontaire).
 """
 import re
 from datetime import date, datetime
+from utils.heure import aujourdhui as jour_magasin
 
 TELEPHONE = re.compile(r"^\+[1-9]\d{6,14}$")
 PAYS = re.compile(r"^[A-Z]{2}$")
@@ -63,7 +64,7 @@ def _date(valeur, libelle, age_min=None, futur=False):
         jour = datetime.strptime(texte, "%Y-%m-%d").date()
     except ValueError:
         raise ProfilInvalide(f"{libelle} invalide (format AAAA-MM-JJ).")
-    aujourd_hui = date.today()
+    aujourd_hui = jour_magasin()
     if not futur and jour > aujourd_hui:
         raise ProfilInvalide(f"{libelle} ne peut pas être dans le futur.")
     if age_min is not None:

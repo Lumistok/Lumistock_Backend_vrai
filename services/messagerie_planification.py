@@ -27,6 +27,7 @@ from flask import current_app
 from extensions import db
 from services import messagerie_service as svc
 from services.messagerie_service import ErreurMessagerie
+from utils.heure import fuseau_du_magasin, maintenant as heure_magasin, aware_vers_local, vers_local as _vers_local_magasin, vers_utc as _vers_utc_magasin
 
 FREQUENCES = {"quotidienne": "Chaque jour", "hebdomadaire": "Chaque semaine", "mensuelle": "Chaque mois"}
 JOURS_SEMAINE = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
@@ -40,18 +41,18 @@ MAX_PROGRAMMES_PAR_MAGASIN = 200
 # Heures : stockage en UTC, affichage et règles en heure locale du magasin
 # ---------------------------------------------------------------------------
 def heure_locale():
-    return datetime.now().replace(microsecond=0)
+    return heure_magasin().replace(microsecond=0)
 
 
 def vers_utc(local):
     """Heure locale (naïve) -> UTC naïve, comme en base."""
-    return local.astimezone(timezone.utc).replace(tzinfo=None)
+    return _vers_utc_magasin(local)
 
 
 def vers_local(utc):
     if utc is None:
         return None
-    return utc.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    return _vers_local_magasin(utc)
 
 
 def _iso_local(utc):
@@ -73,7 +74,7 @@ def lire_date(valeur):
     except ValueError:
         raise ErreurMessagerie("Date d'envoi invalide.")
     if date.tzinfo is not None:
-        date = date.astimezone().replace(tzinfo=None)
+        date = aware_vers_local(date)
     return date.replace(second=0, microsecond=0)
 
 
@@ -214,13 +215,14 @@ def executer_programmes_dus(maintenant=None):
     for p in list(db.tables.envois_programmes.find({})):
         if p.get("statut") != "programme" or p["date_prevue"] > maintenant:
             continue
-        params = svc.get_parametres(p["magasin_id"])
-        if not dans_plage(vers_local(maintenant), params["options"]):
-            continue  # en retard (serveur arrêté) et hors plage : attend l'ouverture
-        try:
-            _executer_programme(p)
-        except Exception:
-            current_app.logger.exception("Envoi programmé %s en erreur", p["_id"])
+        with fuseau_du_magasin(p["magasin_id"]):  # heure locale de CE magasin
+            params = svc.get_parametres(p["magasin_id"])
+            if not dans_plage(vers_local(maintenant), params["options"]):
+                continue  # en retard (serveur arrêté) et hors plage : attend l'ouverture
+            try:
+                _executer_programme(p)
+            except Exception:
+                current_app.logger.exception("Envoi programmé %s en erreur", p["_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -389,13 +391,14 @@ def executer_regles_dues(maintenant=None):
     for regle in list(_table_regles().find({})):
         if not regle.get("actif") or not regle.get("prochaine_execution") or regle["prochaine_execution"] > maintenant:
             continue
-        params = svc.get_parametres(regle["magasin_id"])
-        if not dans_plage(vers_local(maintenant), params["options"]):
-            continue
-        try:
-            _executer_regle(regle, maintenant)
-        except Exception:
-            current_app.logger.exception("Relance automatique %s en erreur", regle["_id"])
+        with fuseau_du_magasin(regle["magasin_id"]):  # heure locale de CE magasin
+            params = svc.get_parametres(regle["magasin_id"])
+            if not dans_plage(vers_local(maintenant), params["options"]):
+                continue
+            try:
+                _executer_regle(regle, maintenant)
+            except Exception:
+                current_app.logger.exception("Relance automatique %s en erreur", regle["_id"])
 
 
 # ---------------------------------------------------------------------------

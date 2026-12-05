@@ -26,11 +26,14 @@ from dateutil.relativedelta import relativedelta
 
 from extensions import db
 from models.magasin_model import MagasinModel
+from models.client_model import est_nom_client_par_defaut
 from services import compta_service
 from services.rapport_service import _norm, _ventes_du_magasin, famille_mouvement, heure_locale
 from services.stats_admin_service import (
     PERIODES, _debut_periode, _granularite, _suivante, _variation,
 )
+from utils.heure import maintenant as heure_magasin
+from utils.pays import devise_magasin
 
 SEUIL_DORMANT = 60  # jours sans vente : produit « qui dort »
 SEUIL_INACTIF = 60  # jours sans achat : client « à relancer »
@@ -57,7 +60,7 @@ class _Periode:
         if jours not in PERIODES:
             raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
         self.jours = jours
-        self.maintenant = datetime.now()
+        self.maintenant = heure_magasin()
         self.aujourd_hui = self.maintenant.date()
         self.debut = datetime.combine(self.aujourd_hui - timedelta(days=jours - 1), time.min)
         self.p_debut = self.debut - timedelta(days=jours)
@@ -86,7 +89,7 @@ class _Periode:
 
 
 def _devise(magasin_id):
-    return str((MagasinModel.get_magasin_by_id(str(magasin_id)) or {}).get("devise") or "XAF").upper()
+    return devise_magasin(MagasinModel.get_magasin_by_id(str(magasin_id)) or {})
 
 
 def _oid(valeur):
@@ -215,7 +218,7 @@ def onglet_stock(magasin_id, jours=30):
                 derniere_vente[m["produit"]] = m["date"]
 
     total = {pid: en_magasin.get(pid, 0) + chez_gerants.get(pid, 0) for pid in en_magasin}
-    noms = {str(p["_id"]): p.get("nom") or "Produit" for p in tous}
+    noms = {str(p["_id"]): p.get("nom") or "Article" for p in tous}
     couverture = []
     for pid, qte in vendus.items():
         if pid not in total or qte <= 0:
@@ -317,22 +320,26 @@ def onglet_ventes(magasin_id, jours=30):
     remises = brut = 0.0
     for v in courantes:
         quand = _date_vente(v)
-        ht = _num(v.get("montant_produits")) or sum(_num(l.get("quantite")) * _num(l.get("prix")) for l in v.get("produits") or [])
+        ht = _num(v.get("montant_produits")) if v.get("montant_produits") is not None else sum(_num(l.get("quantite")) * _num(l.get("prix")) for l in v.get("produits") or [])
         chaleur[quand.weekday()][quand.hour]["ventes"] += 1
         chaleur[quand.weekday()][quand.hour]["ca"] += ht
         if (cle := per.intervalle(quand)) is not None:
             par_intervalle[cle]["ventes"] += 1
             par_intervalle[cle]["ca"] += ht
         remises += _num(v.get("total_reductions"))
+        # Les remises de la vente sont réparties sur ses lignes : la somme des
+        # catégories (et des articles) retombe sur le chiffre d'affaires HT.
+        brut_vente = sum(_num(l.get("quantite")) * _num(l.get("prix")) for l in v.get("produits") or [])
+        part = ht / brut_vente if brut_vente else 0.0
         for l in v.get("produits") or []:
             pid = str(l.get("produit_id"))
             q, pu, pa = _num(l.get("quantite")), _num(l.get("prix")), _num(l.get("prix_achat"))
             brut += q * pu
             for cible in (par_produit[pid], par_categorie[categories.get(categorie_produit.get(pid, ""), "Sans catégorie")]):
                 cible["quantite"] += q
-                cible["ca"] += q * pu
+                cible["ca"] += q * pu * part
                 cible["cout"] += q * pa
-            par_produit[pid]["nom"] = l.get("nom") or par_produit[pid]["nom"] or "Produit"
+            par_produit[pid]["nom"] = l.get("nom") or par_produit[pid]["nom"] or "Article"
 
     def avec_marge(d):
         marge = d["ca"] - d["cout"]
@@ -353,7 +360,7 @@ def onglet_ventes(magasin_id, jours=30):
         montant_retours += montant
         for p in r.get("produits") or []:
             pid = str(p.get("produit_id"))
-            retours_produits[pid]["nom"] = p.get("nom") or retours_produits[pid]["nom"] or "Produit"
+            retours_produits[pid]["nom"] = p.get("nom") or retours_produits[pid]["nom"] or "Article"
             retours_produits[pid]["quantite"] += _num(p.get("quantite"))
 
     nb = len(courantes)
@@ -392,7 +399,7 @@ def onglet_clients(magasin_id, jours=30):
     per = _Periode(jours)
     devise = _devise(magasin_id)
     clients = {str(c["_id"]): c for c in db.tables.clients.find({"magasin_id": ObjectId(magasin_id)}) if c.get("deleted_at") is None}
-    passage = {cid for cid, c in clients.items() if c.get("nom") == "Autres"}
+    passage = {cid for cid, c in clients.items() if est_nom_client_par_defaut(c.get("nom"))}
     toutes = [v for v in db.tables.livraisons.find({"magasin_id": ObjectId(magasin_id)}) if v.get("deleted_at") is None]
 
     premiere, derniere = {}, {}
@@ -482,10 +489,10 @@ def onglet_finances(magasin_id, jours=30):
     etapes = [
         ("ventes_brutes", "Ventes HT", r["ventes_brutes"], "total"),
         ("retours", "Retours clients", -r["retours"], "delta"),
-        ("ca", "Chiffre d'affaires net", r["ca"], "total"),
+        ("ca", "Ventes nettes de marchandises", r["ca"], "total"),
         ("cout", "Coût des marchandises vendues", -r["cout"], "delta"),
         ("marge", "Marge brute", r["marge"], "total"),
-        ("frais_retour", "Frais de retour retenus", r["frais_retour"], "delta"),
+        ("frais_retour", "Frais de retour retenus (HT)", r["frais_retour"], "delta"),
         ("pertes", "Pertes et avaries", -r["pertes"], "delta"),
         ("externes", "Charges externes", -r["externes"], "delta"),
         ("personnel", "Personnel", -r["personnel"], "delta"),
@@ -596,6 +603,7 @@ def onglet_equipe(magasin_id, jours=30):
         resultat.append({
             "id": uid,
             "nom": f"{u.get('first_name', '')} {u.get('name', '')}".strip() or u.get("email") or "—",
+            "email": u.get("email") or None,
             "role": role,
             "actif": bool(u.get("is_active")),
             "ventes": s["ventes"], "ca": _arr(s["ca"]), "articles": _arr(s["articles"], 3),

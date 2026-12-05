@@ -11,6 +11,7 @@ from schemas.asset_schema import CessionAssetSchema, CreateAssetSchema, UpdateAs
 from services.cloture_service import PeriodeVerrouillee, verifier_dates
 from utils.decorators import role_required
 from utils.inject_magasin_id import inject_magasin_id
+from utils.heure import maintenant as heure_magasin
 
 asset_bp = Blueprint("asset_bp", __name__)
 
@@ -21,7 +22,7 @@ def _magasin():
 
 def _json(a):
     """Immobilisation avec son plan d'amortissement à aujourd'hui."""
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     date_achat = a.get("date_achat")
     cession = AssetModel.date_cession(a)
     valeur_cedee = AssetModel.valeur_nette({**a, "date_cession": None}, cession) if cession else None
@@ -68,7 +69,7 @@ def create_asset():
         return jsonify({"error": str(e)}), 401
 
     try:
-        verifier_dates(data["magasin_id"], data.get("date_achat") or datetime.now())
+        verifier_dates(data["magasin_id"], data.get("date_achat") or heure_magasin())
     except PeriodeVerrouillee as e:
         return jsonify({"error": str(e)}), 409
     try:

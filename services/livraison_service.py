@@ -15,7 +15,10 @@ from models.ristourne_model import RistourneModel
 from services import valorisation_service
 from services import reductions_service
 from services import tva_service
-from services.lignes_vente import valider_lignes_vente, quantites_par_produit
+from services.lignes_vente import valider_lignes_vente, quantites_par_produit, prix_conditionnement_saisi
+from services import numeros_serie_service
+from services.numeros_serie_service import ErreurNumeroSerie
+from utils.dates import iso_utc, utc_naif
 
 
 DETTE_ANCIENNE_REFUSEE = (
@@ -29,12 +32,13 @@ def _reductions_modification(livraison, validated_data, update_fields, montant_l
     """Recalcule les réductions lors d'une modification et retourne le montant net des produits."""
     if not produits_modifies and "reductions" not in validated_data:
         return montant_lignes  # rien ne change : montant net déjà en base
-    brut = montant_lignes if produits_modifies else float(
+    decimales = tva_service.decimales_magasin(livraison.get("magasin_id"))
+    brut = tva_service.arrondir(montant_lignes, decimales) if produits_modifies else float(
         livraison.get("montant_brut", livraison.get("montant_produits", 0)) or 0
     )
     source = validated_data["reductions"] if "reductions" in validated_data else (livraison.get("reductions") or [])
     detail, total = reductions_service.appliquer_reductions(
-        source, brut, tva_service.decimales_magasin(livraison.get("magasin_id")))
+        source, brut, decimales)
     net = round(brut - total, 2)
     update_fields.update({
         "montant_brut": round(brut, 2),
@@ -55,9 +59,14 @@ def _reductions_modification(livraison, validated_data, update_fields, montant_l
 #########################################################
 # Nouvelle version prenant en charge le conditionnement #
 #########################################################
-def creer_livraison(data):
+def creer_livraison(data, vendeur_role=None, session_caisse_id=None, caissier_id=None, paiement_complet_requis=False):
     """
-    Crée une nouvelle livraison en vérifiant si le livreur a assez de stock.
+    Crée une vente depuis le stock d'un gérant (sous-magasin).
+
+    Utilisée par le gérant lui-même et par les caissiers qui lui sont
+    rattachés : la vente reste au nom du gérant (livreur_id, son stock) et
+    ``caissier_id`` / ``session_caisse_id`` désignent la caissière et sa caisse.
+    Le stock est réservé de façon atomique avant d'enregistrer la vente.
     """
     try:
         schema = LivraisonSchema()
@@ -72,6 +81,9 @@ def creer_livraison(data):
     erreur_lignes = valider_lignes_vente(validated_data["produits"])
     if erreur_lignes:
         return {"error": erreur_lignes[0]}, erreur_lignes[1]
+    erreur_serie = _refus_articles_suivis_gerant(validated_data["produits"])
+    if erreur_serie:
+        return erreur_serie
     # La dette d'avant Lumistock se gère sur le compte du client, plus dans une vente.
     if float(validated_data.get("dette_ancienne", 0) or 0) > 0:
         return {"error": DETTE_ANCIENNE_REFUSEE}, 400
@@ -82,7 +94,10 @@ def creer_livraison(data):
     # Gestion du client par défaut si non fourni
     if not validated_data.get("client_id"):
         validated_data["client_id"] = ClientModel.get_or_create_default_client(validated_data["magasin_id"])
-        
+    # Client de passage : pas de crédit, pour le gérant comme pour les autres vendeurs.
+    if _est_client_de_passage(validated_data["client_id"], validated_data["magasin_id"]):
+        validated_data["paiement_complet_requis"] = True
+
     produits_input = validated_data["produits"]
     produits_final = []
 
@@ -90,21 +105,22 @@ def creer_livraison(data):
         produit_id = produit["produit_id"]
         produit_data = ProduitModel.get_by_id(produit_id)
         if not produit_data:
-            return {"error": f"Produit {produit_id} introuvable"}, 404
+            return {"error": f"Article {produit_id} introuvable"}, 404
 
         # Gestion avec ou sans conditionnement
         if "conditionnement_id" in produit and "quantite_conditionnement" in produit:
             conditionnement = ProduitModel.get_conditionnement_by_id(produit_id, produit["conditionnement_id"])
             if not conditionnement:
-                return {"error": f"Conditionnement introuvable pour le produit {produit_id}"}, 404
+                return {"error": f"Conditionnement introuvable pour l'article {produit_id}"}, 404
 
             produits_final.append({
                 "produit_id": ObjectId(produit_id),
                 "nom": produit_data["nom"],
                 "quantite": int(produit["quantite_conditionnement"]) * int(conditionnement["facteur"]),
-                "prix": float(conditionnement["prix_conditionnement"])/ int(conditionnement["facteur"]),
+                "prix": _prix_cond(produit, conditionnement) / int(conditionnement["facteur"]),
                 "prix_achat": float(produit_data.get("prix_achat", 0)), # Nouveau : capture du prix d'achat
                 "conditionnement_id": produit["conditionnement_id"],
+                "conditionnement_nom": conditionnement.get("nom"),
                 "facteur": int(conditionnement["facteur"]),
                 "is_conditionne": True
             })
@@ -125,30 +141,43 @@ def creer_livraison(data):
     if not ok:
         return {"error": error}, 400
 
-    # Coût d'achat de chaque ligne selon la méthode du magasin (CMUP/FIFO/LIFO)
+    if vendeur_role:
+        validated_data["vendeur_role"] = vendeur_role
+    if session_caisse_id:
+        validated_data["session_caisse_id"] = session_caisse_id
+    if caissier_id:
+        validated_data["caissier_id"] = caissier_id
+    if paiement_complet_requis:
+        validated_data["paiement_complet_requis"] = True
+
+    # Réservation atomique du stock du gérant (lui et ses caissiers vendent en même temps).
+    quantites = quantites_par_produit(produits_final)
+    manquant = StockLivreurModel.reserver(livreur_id, quantites)
+    if manquant:
+        return {"error": f"Stock insuffisant pour « {manquant} » : il vient peut-être d'être vendu."}, 409
+
+    # Coût d'achat de chaque ligne selon la méthode du magasin (CMUP/FIFO/LIFO).
+    # Hors application (tests unitaires sans base), pas de valorisation.
     if has_app_context():
         valorisation_service.valoriser_lignes(produits_final, validated_data["magasin_id"])
 
+    def abandonner():
+        if has_app_context():
+            valorisation_service.annuler_lignes(produits_final, "vente abandonnée")
+        StockLivreurModel.liberer(livreur_id, quantites)
 
     # Créer la livraison
     try:
         livraison_id = LivraisonModel.create_livraison(validated_data, produits_final)
     except VenteRefusee as refus:
-        if has_app_context():
-            valorisation_service.annuler_lignes(produits_final, "vente abandonnée")
+        abandonner()
         return {"error": str(refus)}, 400
+    except Exception:
+        abandonner()
+        raise
     if isinstance(livraison_id, tuple):  # erreur renvoyée par le modèle
+        abandonner()
         return livraison_id
-
-    # Les appels de production sont dans un contexte Flask. Le garde permet
-    # aussi d'utiliser cette fonction comme helper pur dans des tests/scripts.
-    try:
-        StockLivreurModel.retirer_stock(livreur_id, produits_final)
-    except RuntimeError as exc:
-        # Un appel hors contexte Flask ne peut pas toucher la base. On le
-        # tolère pour les helpers unitaires ; toute autre erreur remonte.
-        if has_app_context() or "application context" not in str(exc):
-            raise
 
     # ✅ ENRICHISSEMENT : Tracer la sortie pour l'historique détaillé (sans décompte magasin car déjà fait à l'approv)
     if has_app_context():
@@ -161,12 +190,16 @@ def creer_livraison(data):
             "client_nom": client.get("nom") if client else "Inconnu",
             "livraison_id": str(livraison_id)
         }
+        if caissier_id:
+            caissiere = UserModel.find_by_id(caissier_id) or {}
+            acteur.update({"role": "caissier", "caissier_id": str(caissier_id),
+                           "caissier_nom": f"{caissiere.get('first_name', '')} {caissiere.get('name', '')}".strip()})
 
         for produit in produits_final:
             ProduitModel.ajouter_mouvement_stock(
                 produit_id=produit["produit_id"],
                 mouvement={
-                    "type": "livraison livreur",
+                    "type": "vente caisse" if caissier_id else "livraison livreur",
                     "quantite": -abs(int(produit["quantite"])),
                     "acteur": acteur
                 }
@@ -195,9 +228,9 @@ def verifier_stock_livreur(livreur_id, produits_demandes):
     # Un même produit sur plusieurs lignes est additionné avant la comparaison.
     for pid, qte in quantites_par_produit(produits_demandes).items():
         if pid not in stock_map:
-            return False, f"Produit {pid} non disponible pour ce livreur."
+            return False, f"Article {pid} non disponible pour ce livreur."
         if stock_map[pid] < qte:
-            return False, f"Quantité insuffisante pour le produit {pid}."
+            return False, f"Quantité insuffisante pour l'article {pid}."
 
     return True, None
 
@@ -216,12 +249,35 @@ def verifier_stock_magasin(magasin_id, produits_demandes):
     # Un même produit sur plusieurs lignes est additionné avant la comparaison.
     for pid, qte in quantites_par_produit(produits_demandes).items():
         if pid not in stock_map:
-            return False, f"Produit {pid} non disponible dans ce magasin."
+            return False, f"Article {pid} non disponible dans ce magasin."
         if stock_map[pid] <qte:
-            return False, f"Quantité insuffisante pour le produit {pid}"
+            return False, f"Quantité insuffisante pour l'article {pid}"
 
     return True, None
 
+
+
+MESSAGE_SERIE_GERANT = ("« {nom} » est suivi par numéro de série : la vente par un gérant n'est pas "
+                        "encore possible pour ces articles. Vendez-le depuis le magasin.")
+
+
+def _refus_articles_suivis_gerant(lignes):
+    for ligne in lignes:
+        produit = ProduitModel.get_by_id(str(ligne.get("produit_id")))
+        if numeros_serie_service.est_suivi(produit):
+            return {"error": MESSAGE_SERIE_GERANT.format(nom=produit.get("nom"))}, 400
+    return None
+
+
+def _produits_des_lignes(lignes):
+    return {str(l["produit_id"]): ProduitModel.get_by_id(str(l["produit_id"])) for l in lignes}
+
+
+def _prix_cond(ligne, conditionnement, prix_impose=False):
+    """Prix d'un conditionnement vendu : négocié pour cette vente s'il est
+    saisi (sauf prix imposé), sinon celui de la fiche produit."""
+    saisi = prix_conditionnement_saisi(ligne, prix_impose)
+    return float(saisi) if saisi is not None else float(conditionnement["prix_conditionnement"])
 
 
 def construire_lignes_magasin(produits_input, prix_impose=False):
@@ -237,7 +293,7 @@ def construire_lignes_magasin(produits_input, prix_impose=False):
         produit_id = produit["produit_id"]
         produit_data = ProduitModel.get_by_id(produit_id)
         if not produit_data:
-            return None, ({"error": f"Produit {produit_id} introuvable"}, 404)
+            return None, ({"error": f"Article {produit_id} introuvable"}, 404)
 
         if "conditionnement_id" in produit and "quantite_conditionnement" in produit:
             conditionnement = ProduitModel.get_conditionnement_by_id(produit_id, produit["conditionnement_id"])
@@ -248,9 +304,10 @@ def construire_lignes_magasin(produits_input, prix_impose=False):
                 "produit_id": produit_id,
                 "nom": produit_data["nom"],
                 "quantite": int(produit["quantite_conditionnement"]) * int(conditionnement["facteur"]),
-                "prix": float(conditionnement["prix_conditionnement"])/ int(conditionnement["facteur"]),
+                "prix": _prix_cond(produit, conditionnement, prix_impose) / int(conditionnement["facteur"]),
                 "prix_achat": float(produit_data.get("prix_achat", 0)), # Nouveau
                 "conditionnement_id": produit["conditionnement_id"],
+                "conditionnement_nom": conditionnement.get("nom"),
                 "facteur": int(conditionnement["facteur"]),
                 "is_conditionne": True,
                 "type_vente" : "conditionne" # unitaire
@@ -259,15 +316,30 @@ def construire_lignes_magasin(produits_input, prix_impose=False):
             # Priorité au prix envoyé par le frontend (sauf prix imposé), sinon prix de base du produit
             prix_saisi = produit.get("prix") if not prix_impose else None
             prix_vente = float(prix_saisi) if prix_saisi is not None else float(produit_data["prix"])
-            produits_final.append({
+            ligne = {
                 "produit_id": produit_id,
                 "nom": produit_data["nom"],
                 "quantite": int(produit["quantite"]),
                 "prix": prix_vente,
                 "prix_achat": float(produit_data.get("prix_achat", 0)), # Nouveau
                 "is_conditionne": False
-            })
+            }
+            if produit.get("numeros_serie") is not None:
+                ligne["numeros_serie"] = produit["numeros_serie"]
+            produits_final.append(ligne)
     return produits_final, None
+
+
+CREDIT_PASSAGE_REFUSE = ("Vente à crédit impossible pour un client de passage : encaissez la totalité "
+                         "ou choisissez un client enregistré.")
+
+
+def _est_client_de_passage(client_id, magasin_id):
+    """Vrai si ``client_id`` est le client par défaut « Client divers » du magasin.
+    Hors application (tests unitaires sans base), comme la valorisation ci-dessous : faux."""
+    if not has_app_context():
+        return False
+    return bool(client_id) and str(client_id) == str(ClientModel.get_or_create_default_client(str(magasin_id)))
 
 
 def est_livraison_manager(livraison):
@@ -315,10 +387,20 @@ def creer_livraison_by_manager(data, vendeur_role=None, session_caisse_id=None, 
     # Gestion du client par défaut si non fourni
     if not validated_data.get("client_id"):
         validated_data["client_id"] = ClientModel.get_or_create_default_client(validated_data["magasin_id"])
+    # Client de passage (aucun client choisi, ou « Client divers ») : on ne le connaît
+    # pas, il ne peut donc pas partir à crédit, quel que soit le vendeur.
+    if _est_client_de_passage(validated_data["client_id"], validated_data["magasin_id"]):
+        paiement_complet_requis = True
 
     produits_final, erreur = construire_lignes_magasin(validated_data["produits"])
     if erreur:
         return erreur
+
+    # Articles suivis par numéro de série : chaque unité vendue est désignée.
+    try:
+        numeros_serie_service.preparer_lignes_vente(produits_final, _produits_des_lignes(produits_final))
+    except ErreurNumeroSerie as err:
+        return {"error": str(err)}, err.statut
 
     ok, error = verifier_stock_magasin(data["magasin_id"], produits_final)
     if not ok:
@@ -363,6 +445,16 @@ def creer_livraison_by_manager(data, vendeur_role=None, session_caisse_id=None, 
     if vendeur_role:
         acteur["role"] = vendeur_role
 
+    try:
+        vendeur = UserModel.find_by_id(manager_id) or {}
+        numeros_serie_service.vendre_lignes(
+            produits_final, livraison_id,
+            {"admin_id": manager_id, "admin_nom": f"{vendeur.get('first_name', '')} {vendeur.get('name', '')}".strip()},
+            client_id=validated_data["client_id"], client_nom=acteur["client_nom"])
+    except ErreurNumeroSerie as err:
+        abandonner()
+        return {"error": str(err)}, err.statut  # réponse ≥ 400 : la vente est annulée en base
+
     for produit in produits_final:
         ProduitModel.tracer_sortie(
             produit_id=produit["produit_id"],
@@ -398,7 +490,10 @@ def _paiement_modification(livraison, validated_data, update_fields, montant_tot
     :return: le statut de paiement.
     """
     deja_rembourse = float(livraison.get("montant_rembourse", 0) or 0)
-    paiements = validated_data.get("paiements", [])
+    # Les dates reviennent de l'écran avec « Z » (iso_utc) : on les garde
+    # enregistrées comme avant, en UTC sans fuseau.
+    paiements = [{**p, "date": utc_naif(p.get("date"))} if isinstance(p, dict) and p.get("date") else p
+                 for p in validated_data.get("paiements", []) or []]
     if paiements:
         if len(paiements) == 1 and paiements[0].get("montant") in (None, ""):
             recu = montant_total  # un paiement unique sans montant couvre tout
@@ -460,28 +555,47 @@ def _paiement_modification(livraison, validated_data, update_fields, montant_tot
     return statut_paiement
 
 
-def _lignes_modifiees(produits_input):
-    """Lignes d'une vente modifiée : (lignes, montant brut, quantité) ou (None, erreur)."""
+def _lignes_modifiees(produits_input, lignes_avant=None):
+    """Lignes d'une vente modifiée : (lignes, montant brut, quantité) ou (None, erreur).
+
+    Un conditionnement déjà présent dans la vente garde le prix et le nombre
+    d'unités de la vente d'origine : changer ensuite le prix du carton sur la
+    fiche (ou le supprimer) ne modifie pas une vente passée."""
+    avant = {(str(l.get("produit_id")), str(l.get("conditionnement_id"))): l
+             for l in (lignes_avant or []) if l.get("is_conditionne") and l.get("conditionnement_id")}
     lignes, montant, quantite_totale = [], 0.0, 0
     for produit in produits_input:
         produit_id = produit["produit_id"]
         produit_data = ProduitModel.get_by_id(produit_id)
         if not produit_data:
-            return None, ({"error": f"Produit {produit_id} introuvable"}, 404)
+            return None, ({"error": f"Article {produit_id} introuvable"}, 404)
         ligne = {
             "produit_id": ObjectId(produit_id),
             "nom": produit_data["nom"],
             "prix_achat": float(produit_data.get("prix_achat", 0)),
         }
         if "conditionnement_id" in produit and "quantite_conditionnement" in produit:
-            conditionnement = ProduitModel.get_conditionnement_by_id(produit_id, produit["conditionnement_id"])
-            if not conditionnement:
-                return None, ({"error": f"Conditionnement introuvable pour le produit {produit_id}"}, 404)
-            facteur = int(conditionnement["facteur"])
+            origine = avant.get((str(produit_id), str(produit["conditionnement_id"])))
+            if origine:
+                facteur = int(origine.get("facteur") or 1)
+                prix_unitaire = float(origine.get("prix") or 0)
+                nom_cond = origine.get("conditionnement_nom")
+            else:
+                conditionnement = ProduitModel.get_conditionnement_by_id(produit_id, produit["conditionnement_id"])
+                if not conditionnement:
+                    return None, ({"error": f"Conditionnement introuvable pour « {produit_data['nom']} »"}, 404)
+                facteur = int(conditionnement["facteur"])
+                prix_unitaire = float(conditionnement["prix_conditionnement"]) / facteur
+                nom_cond = conditionnement.get("nom")
+            # Prix négocié saisi pendant la modification : il remplace l'ancien.
+            saisi = prix_conditionnement_saisi(produit)
+            if saisi is not None:
+                prix_unitaire = float(saisi) / facteur
             ligne.update({
                 "quantite": int(produit["quantite_conditionnement"]) * facteur,
-                "prix": float(conditionnement["prix_conditionnement"]) / facteur,
+                "prix": prix_unitaire,
                 "conditionnement_id": produit["conditionnement_id"],
+                "conditionnement_nom": nom_cond,
                 "facteur": facteur,
                 "is_conditionne": True,
                 "type_vente": "conditionne",
@@ -493,6 +607,8 @@ def _lignes_modifiees(produits_input):
                 "prix": float(prix) if prix is not None else float(produit_data["prix"]),
                 "is_conditionne": False,
             })
+            if produit.get("numeros_serie") is not None:
+                ligne["numeros_serie"] = produit["numeros_serie"]
         lignes.append(ligne)
         montant += ligne["quantite"] * ligne["prix"]
         quantite_totale += ligne["quantite"]
@@ -518,7 +634,21 @@ def _remplacer_lignes_stock(livraison, anciennes, nouvelles, depuis_magasin):
         disponible[pid] = disponible.get(pid, 0) + ligne["quantite"]
     for pid, demande in quantites_par_produit(nouvelles).items():
         if disponible.get(pid, 0) < demande:
-            return {"error": f"Quantité insuffisante pour le produit {pid} {ou}."}, 400
+            return {"error": f"Quantité insuffisante pour l'article {pid} {ou}."}, 400
+
+    produits_par_id = _produits_des_lignes(list(anciennes) + list(nouvelles))
+    if depuis_magasin:
+        try:
+            client_vente = ClientModel.get_client_by_id(livraison["client_id"]) or {}
+            numeros_serie_service.modifier_lignes(
+                anciennes, nouvelles, produits_par_id, livraison["_id"],
+                {"admin_id": livraison.get("manager_id")},
+                client_id=livraison["client_id"], client_nom=client_vente.get("nom"))
+        except ErreurNumeroSerie as err:
+            return {"error": str(err)}, err.statut
+    elif any(numeros_serie_service.est_suivi(p) for p in produits_par_id.values()):
+        nom = next(p.get("nom") for p in produits_par_id.values() if numeros_serie_service.est_suivi(p))
+        return {"error": MESSAGE_SERIE_GERANT.format(nom=nom)}, 400
 
     valorisation_service.annuler_lignes(anciennes, "modification livraison")
     valorisation_service.valoriser_lignes(nouvelles, livraison.get("magasin_id"))
@@ -606,7 +736,7 @@ def modifier_livraison_service(livraison_id, data, depuis_magasin):
         erreur_lignes = valider_lignes_vente(validated_data["produits"])
         if erreur_lignes:
             return {"error": erreur_lignes[0]}, erreur_lignes[1]
-        resultat, erreur = _lignes_modifiees(validated_data["produits"])
+        resultat, erreur = _lignes_modifiees(validated_data["produits"], livraison.get("produits"))
         if erreur:
             return erreur
         produits_final, nouveau_montant_produits, nouvelle_quantite_totale = resultat
@@ -643,6 +773,11 @@ def modifier_livraison_service(livraison_id, data, depuis_magasin):
 
     statut_paiement = _paiement_modification(
         livraison, validated_data, update_fields, nouveau_montant_total, deduit_initial)
+    # Une vente passée au client de passage ne peut pas rester à crédit (les
+    # anciennes ventes déjà à crédit sur « Client divers » restent modifiables).
+    if statut_paiement != "payé" and "client_id" in update_fields \
+            and _est_client_de_passage(nouveau_client_id, livraison.get("magasin_id")):
+        return {"error": CREDIT_PASSAGE_REFUSE}, 400
     # Ancien champ, gardé pour les écrans et exports qui le lisent encore :
     # il suit le paiement (l'état de la vente est donné par etat_vente).
     update_fields["statut_livraison"] = "livrée" if statut_paiement == "payé" else "en cours"
@@ -704,6 +839,15 @@ def serialize_livraison(livraison):
     vendeur_role = livraison.get("vendeur_role") or (livreur_data or {}).get("role") or ""
     if vendeur_role == "livreur":
         vendeur_role = "gerant"
+    # Vente d'un caissier rattaché à un gérant : le stock est celui du gérant
+    # (livreur_id), mais le vendeur affiché est la caissière.
+    vendeur_id = str(livraison["livreur_id"])
+    nom_gerant = None
+    if livraison.get("caissier_id"):
+        caissiere = UserModel.get_user_by_id(livraison["caissier_id"]) or {}
+        nom_gerant = nom_livreur.strip() or None
+        nom_livreur = f"{caissiere.get('name', '')} {caissiere.get('first_name', '')}".strip()
+        vendeur_id = str(livraison["caissier_id"])
 
     # Arrondir les montants à 2 chiffres après la virgule
     def round_float(val):
@@ -722,8 +866,12 @@ def serialize_livraison(livraison):
     # Sérialisation de la livraison
     livraison_serialized = {
         "id": str(livraison["_id"]),
-        "livreur_id": str(livraison["livreur_id"]),
+        # Vendeur affiché (la caissière pour une vente de caisse d'un gérant).
+        "livreur_id": vendeur_id,
         "nom_livreur": nom_livreur,
+        # Gérant dont le stock a été vendu (vente de sa caissière), sinon absent.
+        "gerant_id": str(livraison["livreur_id"]) if livraison.get("caissier_id") else None,
+        "nom_gerant": nom_gerant,
         "vendeur_role": vendeur_role,
         "session_caisse_id": str(livraison["session_caisse_id"]) if livraison.get("session_caisse_id") else None,
         "magasin_id": str(livraison["magasin_id"]),
@@ -753,7 +901,8 @@ def serialize_livraison(livraison):
         "ristourne": ristourne,
         "have_ristourne": livraison.get("have_ristourne", False),
         "have_retour": livraison.get("have_retour", False),
-        "remboursements": livraison.get("remboursements", []),
+        "remboursements": [{**r, "date": iso_utc(r.get("date"))} if isinstance(r, dict) else r
+                           for r in livraison.get("remboursements", []) or []],
         # Cumul remboursé : l'historique fait foi (les premiers remboursements
         # sont antérieurs au compteur montant_rembourse).
         "montant_rembourse": round_float(max(
@@ -763,13 +912,17 @@ def serialize_livraison(livraison):
         "montant_retourne": round_float(livraison.get("montant_retourne", 0)),
         "frais_retour": round_float(livraison.get("frais_retour", 0)),
         "methode_paiement": livraison.get("methode_paiement", "cash"),
-        "paiements": livraison.get("paiements", []),
-        "date_commande": livraison["date_commande"].isoformat() if isinstance(livraison["date_commande"], datetime) else str(livraison["date_commande"]),
-        "created_at": livraison["created_at"].isoformat() if isinstance(livraison["created_at"], datetime) else str(livraison["created_at"]),
-        "updated_at": livraison["updated_at"].isoformat() if isinstance(livraison["updated_at"], datetime) else str(livraison["updated_at"]),
+        "paiements": [{**p, "date": iso_utc(p.get("date"))} if isinstance(p, dict) and p.get("date") else p
+                      for p in livraison.get("paiements", []) or []],
+        # Dates enregistrées en UTC : le « Z » permet au navigateur de les
+        # afficher (et de les filtrer par jour) à l'heure locale du magasin.
+        "date_commande": iso_utc(livraison["date_commande"]),
+        "created_at": iso_utc(livraison["created_at"]),
+        "updated_at": iso_utc(livraison["updated_at"]),
         # Vente annulée (corbeille) : quand, par qui, et l'argent rendu au client.
-        "deleted_at": livraison["deleted_at"].isoformat() if isinstance(livraison.get("deleted_at"), datetime) else livraison.get("deleted_at"),
-        "annulation": livraison.get("annulation"),
+        "deleted_at": iso_utc(livraison.get("deleted_at")),
+        "annulation": ({**livraison["annulation"], "date": iso_utc(livraison["annulation"].get("date"))}
+                       if isinstance(livraison.get("annulation"), dict) else livraison.get("annulation")),
     }
 
     # Ajout des retours si have_ristourne est True
@@ -782,6 +935,7 @@ def serialize_livraison(livraison):
                 "motif": r.get("motif", ""),
                 "montant_retour": r.get("montant_retour"),
                 "montant_a_rembourser": r.get("montant_a_rembourser"),
+                "frais_retour": r.get("frais_retour", 0),
                 "manager_id": str(r["manager_id"]) if r.get("manager_id") else None,
                 "livreur_id": str(r["livreur_id"]) if r.get("livreur_id") else None,
                 "created_at": r.get("created_at")
@@ -794,20 +948,17 @@ def serialize_livraison(livraison):
 
 
 # Retourne toutes les livraison d'un livreur 
-def get_livraison_livreur(livreur_id):
+def get_livraison_livreur(livreur_id, filters=None):
     """
-    Récupérer les livraisons d'un livreur
+    Ventes d'un gérant, au même format que la liste admin/manager (lignes
+    enrichies : nom, image, conditionnement) : les deux rôles partagent l'écran.
     """
-    livraisons = LivraisonModel.get_livraisons_by_livreur(livreur_id)
-    # Trie les livraisons par date de création (plus récente en premier)
-      
-    livraisons = sorted(
-        livraisons,
-        key=lambda l: l.get("created_at", datetime.min),
-        reverse=True
-    )
-    livraisons_nettoyees = [serialize_livraison(l) for l in livraisons]
-    return livraisons_nettoyees, 200
+    gerant = UserModel.find_by_id(livreur_id) if has_app_context() else None
+    if gerant and gerant.get("magasin_id"):
+        return get_livraison_managers(str(gerant["magasin_id"]), vendeur_id=livreur_id)
+    livraisons = sorted(LivraisonModel.get_livraisons_by_livreur(livreur_id),
+                        key=lambda l: l.get("created_at", datetime.min), reverse=True)
+    return [serialize_livraison(l) for l in livraisons], 200
 
 
 def get_client_livraisons_service(client_id, livreur_id=None):
@@ -829,11 +980,12 @@ def get_client_livraisons_service(client_id, livreur_id=None):
 
 
 #get_livraison_managers
-def get_livraison_managers(magasin_id=None, vendeur_id=None):
+def get_livraison_managers(magasin_id=None, vendeur_id=None, caissier_id=None):
     """
-    Retourne toutes les livraisons d'un magasin (celles d'un seul vendeur si vendeur_id est donné).
+    Retourne toutes les livraisons d'un magasin (celles d'un seul vendeur si vendeur_id est donné,
+    celles d'un caissier — y compris pour le stock de son gérant — si caissier_id est donné).
     """
-    livraisons = LivraisonModel.get_all_livraisons(magasin_id=magasin_id, livreur_id=vendeur_id)
+    livraisons = LivraisonModel.get_all_livraisons(magasin_id=magasin_id, livreur_id=vendeur_id, caissier_id=caissier_id)
     
     if isinstance(livraisons, tuple): # Cas d'erreur retourné par le model
         return livraisons
@@ -845,8 +997,8 @@ def get_livraison_managers(magasin_id=None, vendeur_id=None):
             produit_id = item.get("produit_id")
             produit_info = ProduitModel.get_by_id(produit_id)
 
-            conditionnement_nom = None
-            if item.get("is_conditionne", False) and item.get("conditionnement_id"):
+            conditionnement_nom = item.get("conditionnement_nom")
+            if not conditionnement_nom and item.get("is_conditionne", False) and item.get("conditionnement_id"):
                 conditionnement = ProduitModel.get_conditionnement_by_id(
                     produit_id,
                     item["conditionnement_id"]
@@ -929,8 +1081,8 @@ def details_livraison_service(livreur_id, livraison_id):
         produit_id = item.get("produit_id")
         produit_info = ProduitModel.get_by_id(produit_id)
 
-        conditionnement_nom = None
-        if item.get("is_conditionne", False) and item.get("conditionnement_id"):
+        conditionnement_nom = item.get("conditionnement_nom")
+        if not conditionnement_nom and item.get("is_conditionne", False) and item.get("conditionnement_id"):
             conditionnement = ProduitModel.get_conditionnement_by_id(
                 produit_id,
                 item["conditionnement_id"]
@@ -953,8 +1105,14 @@ def details_livraison_service(livreur_id, livraison_id):
             "conditionnement_nom": conditionnement_nom,  # ajout ici
             "facteur": item.get("facteur"),
             "quantite_magasin": produit_info.get("quantite", 0) if produit_info else 0, # ajout de la quantite dispo en magasin
-            "quantite_livreur": StockLivreurModel.get_produit_quantite(livraison["livreur_id"], produit_id)
+            "quantite_livreur": StockLivreurModel.get_produit_quantite(livraison["livreur_id"], produit_id),
+            # Pour l'écran de modification : cartons proposés et unités vendues.
+            "conditionnements": (produit_info or {}).get("conditionnements") or [],
+            "prix_vente_fiche": (produit_info or {}).get("prix"),
+            "suivi_serie": numeros_serie_service.est_suivi(produit_info) if produit_info else False,
         }
+        if item.get("numeros_serie") is not None:
+            enriched_item["numeros_serie"] = list(item.get("numeros_serie") or [])
 
         produits_enrichis.append(enriched_item)
 
@@ -1161,6 +1319,8 @@ def supprimer_livraison_service(livraison_id, data=None, user_id=None):
 
     if est_livraison_manager(livraison):
         # Livraison faite depuis le stock du magasin : les articles y retournent.
+        numeros_serie_service.rendre_lignes(livraison["produits"], "annulation",
+                                            {"admin_id": user_id}, vente_id=livraison_id)
         acteur_magasin = {
             "admin_id": str(livraison.get("manager_id")),
             "client_id": str(livraison.get("client_id")),
@@ -1259,7 +1419,17 @@ def restaurer_livraison_service(livraison_id):
         for produit in produits_demandes:
             produit_db = ProduitModel.get_by_id(str(produit["produit_id"]))
             if not produit_db or int(produit_db.get("quantite", 0)) < int(produit["quantite"]):
-                return {"error": f"Impossible de restaurer. Stock magasin insuffisant pour le produit {produit.get('nom', produit['produit_id'])}."}, 400
+                return {"error": f"Impossible de restaurer. Stock magasin insuffisant pour l'article {produit.get('nom', produit['produit_id'])}."}, 400
+            if produit.get("numeros_serie"):
+                try:
+                    numeros_serie_service.verifier_disponibles(produit_db, produit["numeros_serie"],
+                                                               len(produit["numeros_serie"]))
+                except ErreurNumeroSerie as err:
+                    return {"error": f"Impossible de restaurer : {err}"}, 400
+        client_restaure = ClientModel.get_client_by_id(client_id) or {}
+        numeros_serie_service.vendre_lignes(produits_demandes, livraison_id, {"admin_id": livraison.get("manager_id")},
+                                            client_id=client_id, client_nom=client_restaure.get("nom"),
+                                            type_="restauration")
         valorisation_service.valoriser_lignes(produits_demandes, livraison.get("magasin_id"))
         acteur_magasin = {"admin_id": str(livraison.get("manager_id")), "client_id": str(client_id),
                           "livraison_id": str(livraison_id)}
@@ -1291,7 +1461,7 @@ def restaurer_livraison_service(livraison_id):
         pid = str(produit["produit_id"])
         qte = int(produit["quantite"])
         if pid not in stock_map or stock_map[pid] < qte:
-            return {"error": f"Impossible de restaurer. Le livreur n'a pas assez de stock pour le produit {produit.get('nom', pid)}."}, 400
+            return {"error": f"Impossible de restaurer. Le livreur n'a pas assez de stock pour l'article {produit.get('nom', pid)}."}, 400
 
     # 2. Retirer le stock du livreur (qui lui avait été rendu lors de la suppression)
     valorisation_service.valoriser_lignes(produits_demandes, livraison.get("magasin_id"))
@@ -1443,8 +1613,8 @@ def ajouter_paiement_service(livraison_id, montant, methode=None, par=None):
     resultat["livreur_id"] = str(resultat["livreur_id"])
     resultat["client_id"] = str(resultat["client_id"])
     resultat["magasin_id"] = str(resultat["magasin_id"])
-    resultat["created_at"] = resultat["created_at"].isoformat()
-    resultat["updated_at"] = resultat["updated_at"].isoformat()
+    resultat["created_at"] = iso_utc(resultat["created_at"])
+    resultat["updated_at"] = iso_utc(resultat["updated_at"])
 
     reponse = {
         "message": "Paiement mis à jour avec succès",
@@ -1519,13 +1689,17 @@ def _canal_remboursement(mode, data):
 
     La référence est obligatoire pour Orange Money, MoMo et virement, le numéro
     pour Orange Money et MoMo. Numéro au format international (+indicatif) ;
-    sans « + », il est camerounais (+237 et 9 chiffres).
+    sans « + », il est du pays du magasin (Cameroun : +237 et 9 chiffres).
     :return: (reference, telephone, message d'erreur ou None)
     """
+    from utils.pays import numero_international, pays_courant
+
     reference = str(data.get("reference") or "").strip()[:100]
     brut = str(data.get("telephone") or "").strip()
-    telephone = "".join(c for c in brut if c.isdigit())
-    if telephone and not brut.startswith("+") and not (telephone.startswith("237") and len(telephone) > 9):
+    pays = pays_courant()
+    telephone = "".join(c for c in (numero_international(brut, pays) or "") if c.isdigit())
+    if telephone and not brut.startswith("+") and pays in ("", "CM") \
+            and not (telephone.startswith("237") and len(telephone) > 9):
         telephone = "237" + telephone
     if mode in MODES_AVEC_REFERENCE and not reference:
         return None, None, f"La référence de la transaction est obligatoire pour un remboursement par {MODES_REMBOURSEMENT[mode]}"
@@ -1740,7 +1914,7 @@ def accorder_ristourne_service(livreur_id, livraison_id, montant_ristourne):
         return erreur_cloture
     plafond = _plafond_ristourne(livraison)
     if montant_ristourne > plafond + 0.005:
-        return {"error": f"La ristourne ne peut pas dépasser la valeur des produits ({plafond:g})."}, 400
+        return {"error": f"La ristourne ne peut pas dépasser la valeur des articles ({plafond:g})."}, 400
 
     try:
         champs = _ristourne_sur_vente(livraison, float(montant_ristourne), "Accordée par le vendeur")

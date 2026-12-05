@@ -1,0 +1,5 @@
+{% extends "email/base.html" %}
+{# Emails composés en Python (réponse au formulaire de contact, support,
+   alerte de l'assistante, messages des magasins à leurs clients) : le corps
+   HTML, déjà échappé, est posé dans le gabarit commun. #}
+{% block contenu %}{{ contenu }}{% endblock %}

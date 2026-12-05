@@ -54,7 +54,9 @@ def ia_simulee(monkeypatch):
 
     def fausse_ia(messages, temperature=0.4, max_tokens=1200):
         appels.append(messages)
-        return "## Synthèse\nTout va bien."
+        # Réponse complète : toutes les sections demandées par les consignes.
+        titres = [l for l in messages[0]["content"].splitlines() if l.startswith("## ")] or ["## Synthèse"]
+        return "\n".join(f"{t}\nTout va bien." for t in titres)
 
     monkeypatch.setattr(module_ai, "appeler_ia", fausse_ia)
     return appels
@@ -151,3 +153,62 @@ def test_modele_retire_bascule_automatique(app, monkeypatch):
     assert [m for m, _ in essais] == ["ancien-modele", "openai/gpt-oss-120b"]
     assert essais[1][1]["reasoning_effort"] == "low"
     assert ia_contexte.modele() == "openai/gpt-oss-120b"  # mémorisé pour les appels suivants
+
+
+def test_analyse_incomplete_redemandee(client, magasin, monkeypatch):
+    """Une analyse sans toutes ses sections est redemandée une fois ; la plus complète est gardée."""
+    reponses = ["## Synthèse\nCourt.", "## Synthèse\nA\n## Priorités de la semaine\nB\n## Points de vigilance\nC\n## Opportunités\nD"]
+    appels = []
+
+    def ia(messages, **kwargs):
+        appels.append(kwargs)
+        return reponses[len(appels) - 1]
+
+    monkeypatch.setattr(module_ai, "appeler_ia", ia)
+    r = client.get("/ai/insights", headers=magasin["admin"]).get_json()
+    assert len(appels) == 2 and "## Opportunités" in r["insights"]
+
+
+def test_derniere_analyse_sans_appel(client, magasin, ia_simulee):
+    """?cache=1 réaffiche la dernière analyse sans appeler l'IA (null s'il n'y en a pas)."""
+    assert client.get("/ai/insights?cache=1", headers=magasin["admin"]).get_json() is None
+    assert len(ia_simulee) == 0
+    faite = client.get("/ai/insights", headers=magasin["admin"]).get_json()
+    revue = client.get("/ai/insights?cache=1", headers=magasin["admin"]).get_json()
+    assert revue["insights"] == faite["insights"] and revue["depuis_cache"] is True
+    assert len(ia_simulee) == 1
+
+
+def test_reponse_coupee_redemandee_plus_longue(app, monkeypatch):
+    """Réponse coupée par la limite de jetons : redemandée avec plus de place ; raisonnement <think> retiré."""
+    essais = []
+
+    class FauxClient:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(model, **kwargs):
+                    essais.append(kwargs["max_tokens"])
+                    coupee = len(essais) == 1
+                    contenu = "## Synthèse\nDébut" if coupee else "<think>calcul</think>## Synthèse\nComplet"
+                    message = type("M", (), {"content": contenu})()
+                    choix = type("C", (), {"message": message, "finish_reason": "length" if coupee else "stop"})()
+                    return type("R", (), {"choices": [choix]})()
+
+    monkeypatch.setattr(ia_contexte, "client_ia", lambda: FauxClient())
+    monkeypatch.setattr(ia_contexte, "_modele_actif", "qwen/qwen3.8-27b")
+    assert ia_contexte.appeler_ia([{"role": "user", "content": "x"}], max_tokens=500) == "## Synthèse\nComplet"
+    assert essais == [500, 1000]
+
+
+def test_meilleurs_clients_dans_les_donnees(client, magasin, ia_simulee):
+    """« Quel client a fait le plus gros chiffre d'affaires ? » : le classement est fourni à l'IA."""
+    client.get("/ai/insights", headers=magasin["admin"])
+    donnees = ia_simulee[0][1]["content"]
+    assert "Meilleurs clients des 30 derniers jours" in donnees
+    assert "Client Fidèle : 3 000 FCFA sur 1 vente(s), reste dû 2 000 FCFA" in donnees
+    assert "Meilleurs clients depuis l'ouverture" in donnees
+    # Le gérant a aussi le classement de ses propres clients.
+    ia_contexte.vider_cache()
+    client.get("/ai/insights", headers=magasin["gerant"])
+    assert "Mes meilleurs clients depuis le début" in ia_simulee[-1][1]["content"]

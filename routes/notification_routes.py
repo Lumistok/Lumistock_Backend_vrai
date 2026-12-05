@@ -13,29 +13,58 @@ from services.ia_contexte import IANonConfiguree, client_ia
 notification_bp = Blueprint("notification", __name__)
 
 
+# Les notifications (demandes d'abandon du reste, ristournes à valider…) sont
+# destinées à ceux qui les traitent : l'administrateur et le manager du magasin.
+ROLES_NOTIFICATIONS = ("admin", "manager")
+
+
+def _destinataire():
+    """Utilisateur connecté s'il reçoit les notifications de son magasin, sinon None."""
+    user = UserModel.get_user_by_id(get_jwt_identity())
+    if not user or not user.get("magasin_id") or user.get("role") not in ROLES_NOTIFICATIONS:
+        return None
+    return user
+
+
 @notification_bp.route("/notifications", methods=["GET"])
 @jwt_required()
 def lister_notifications():
-    user = UserModel.get_user_by_id(get_jwt_identity())
-    notifications = NotificationModel.get_notifications()
-    if not notifications:
+    user = _destinataire()
+    if not user:
         return jsonify([])
-    return jsonify(notifications)
+    return jsonify(NotificationModel.get_notifications(str(user["magasin_id"])))
+
+
+@notification_bp.route("/notifications/tout-vu", methods=["PATCH"])
+@jwt_required()
+def marquer_toutes_vues():
+    user = _destinataire()
+    if not user:
+        return jsonify({"error": "Accès refusé."}), 403
+    nombre = NotificationModel.marquer_tout_vu(str(user["magasin_id"]))
+    return jsonify({"message": "Notifications marquées comme lues.", "nombre": nombre})
 
 
 @notification_bp.route("/notifications/<id>/vu", methods=["PATCH"])
 @jwt_required()
 def marquer_notification_vu(id):
-    NotificationModel.marquer_comme_vu(id)
+    user = _destinataire()
+    if not user:
+        return jsonify({"error": "Accès refusé."}), 403
+    # Seulement une notification de son propre magasin (avant : n'importe laquelle).
+    if not NotificationModel.marquer_comme_vu(id, str(user["magasin_id"])):
+        return jsonify({"error": "Notification introuvable."}), 404
     return jsonify({"message": "Notification marquée comme lue."})
 
-
-# archiver une notification
 
 @notification_bp.route("/notifications/archive/<id>", methods=["PATCH"])
 @jwt_required()
 def archiver_notification(id):
-    NotificationModel.archiver_notification(id)
+    user = _destinataire()
+    if not user:
+        return jsonify({"error": "Accès refusé."}), 403
+    if not NotificationModel.archiver_notification(id, str(user["magasin_id"])):
+        return jsonify({"error": "Notification introuvable."}), 404
     return jsonify({"message": "Notification archivée avec succès."})
 
 

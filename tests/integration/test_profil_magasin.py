@@ -33,4 +33,8 @@ def test_magasin_hors_ohada_et_fiche_incomplete(client, clear_db):
     h = _magasin(pays="France", country_code="FR", devise="EUR")
     d = client.get("/managers/magasin/profil", headers=h).get_json()
     assert d["conformite"]["membre_ohada"] is False and d["conformite"]["taux_tva"] == 20.0
-    assert "N° RCCM" in d["champs_manquants"] and "N° contribuable (NIU)" in d["champs_manquants"]
+    # Hors OHADA, pas de RCCM / NIU : les identifiants français sont demandés.
+    assert "N° SIREN / RCS" in d["champs_manquants"] and "N° TVA intracommunautaire" in d["champs_manquants"]
+    assert "N° RCCM" not in d["champs_manquants"]
+    assert d["identite"]["libelle_rccm"] == "N° SIREN / RCS"
+    assert d["conformite"]["devise"] == "EUR" and d["conformite"]["indicatif"] == "+33"

@@ -3,6 +3,20 @@ from bson import ObjectId
 from datetime import datetime
 from utils.inject_magasin_id import inject_magasin_id
 
+# Client de passage, créé automatiquement pour chaque magasin. En comptabilité
+# on parle de « client divers » ; « Autres » est l'ancien nom (renommé).
+NOM_CLIENT_PAR_DEFAUT = "Client divers"
+ANCIEN_NOM_CLIENT_PAR_DEFAUT = "Autres"
+NOMS_CLIENT_PAR_DEFAUT = (NOM_CLIENT_PAR_DEFAUT, ANCIEN_NOM_CLIENT_PAR_DEFAUT)
+TELEPHONE_CLIENT_PAR_DEFAUT = "00000000"
+EMAIL_CLIENT_PAR_DEFAUT = "autres@lumistock.com"  # repère technique, gardé tel quel
+
+
+def est_nom_client_par_defaut(nom):
+    """Vrai pour le nom du client de passage (nouveau ou ancien)."""
+    return (nom or "").strip() in NOMS_CLIENT_PAR_DEFAUT
+
+
 class ClientModel:
      
     @staticmethod
@@ -203,34 +217,36 @@ class ClientModel:
     @staticmethod
     def get_or_create_default_client(magasin_id):
         """
-        Récupère ou crée le client par défaut 'Autres' pour un magasin donné.
+        Récupère ou crée le client par défaut « Client divers » (client de
+        passage) d'un magasin. L'ancien nom « Autres » est renommé au passage.
         """
         if not magasin_id:
             return None
-            
+
         magasin_oid = ObjectId(magasin_id) if isinstance(magasin_id, str) else magasin_id
-        
-        # Chercher le client 'Autres'
+
         client = ClientModel.get_collection().find_one({
-            "nom": "Autres",
+            "nom": {"$in": list(NOMS_CLIENT_PAR_DEFAUT)},
             "magasin_id": magasin_oid,
             "deleted_at": {"$exists": False}
         })
-        
+
         if client:
+            if client.get("nom") != NOM_CLIENT_PAR_DEFAUT:
+                ClientModel.get_collection().update_one(
+                    {"_id": client["_id"]}, {"$set": {"nom": NOM_CLIENT_PAR_DEFAUT}})
             return str(client["_id"])
-            
-        # Créer le client 'Autres' s'il n'existe pas
+
         new_client = {
-            "nom": "Autres",
-            "telephone": "00000000",
-            "email": "autres@lumistock.com",
+            "nom": NOM_CLIENT_PAR_DEFAUT,
+            "telephone": TELEPHONE_CLIENT_PAR_DEFAUT,
+            "email": EMAIL_CLIENT_PAR_DEFAUT,
             "ville": "N/A",
             "quartier": "N/A",
             "magasin_id": magasin_oid,
             "montant_en_caisse": 0.0,
             "created_at": datetime.utcnow()
         }
-        
+
         result = ClientModel.get_collection().insert_one(new_client)
         return str(result.inserted_id)

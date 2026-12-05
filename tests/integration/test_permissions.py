@@ -50,7 +50,8 @@ def test_droits_par_defaut(client, magasin):
     creer = _droit(data, "produits.creer")["roles"]
     assert creer["manager"] == {"actif": False, "modifiable": True, "defaut": False}
     assert creer["gerant"]["modifiable"] is False
-    assert _droit(data, "ventes.annuler")["roles"]["caissier"]["actif"] is True
+    # Annulation à la caisse : refusée au caissier par défaut.
+    assert _droit(data, "ventes.annuler")["roles"]["caissier"]["actif"] is False
 
     # Le manager consulte, sans pouvoir modifier.
     r = client.get("/magasin/permissions", headers=_h(magasin, "manager"))
@@ -63,7 +64,7 @@ def test_droits_par_defaut(client, magasin):
 def test_activer_creation_produit_pour_le_manager(client, magasin):
     r = client.post("/produits", json={}, headers=_h(magasin, "manager"))
     assert r.status_code == 403
-    assert "Créer des produits" in r.get_json()["message"]
+    assert "Créer des articles" in r.get_json()["message"]
 
     r = client.put("/magasin/permissions", json={"droits": {"produits.creer": {"manager": True}}},
                    headers=_h(magasin, "admin"))
@@ -121,7 +122,7 @@ def test_remises_du_caissier(client, magasin):
                headers=_h(magasin, "admin"))
     assert parametres_caisse(magasin_doc())["remises_autorisees"] is False
     perms = client.get("/users/me/permissions", headers=_h(magasin, "caissier")).get_json()["permissions"]
-    assert "ventes.remises_caisse" not in perms and "ventes.annuler" in perms
+    assert "ventes.remises_caisse" not in perms and "ventes.annuler" not in perms
 
 
 def test_magasin_modifiable_par_le_manager_si_autorise(client, magasin):

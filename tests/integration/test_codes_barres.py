@@ -167,3 +167,33 @@ def test_generer_les_codes_manquants(client, app, magasin):
         assert db.tables.produits.find_one({"_id": ObjectId(sans)})["code_barre"].startswith("200")
     assert client.post("/produits/codes-barres/generer", json={"produit_ids": "x"},
                        headers=_h(magasin, "admin")).status_code == 400
+
+
+# --------------------------------------------------------------------------- lecteur QWERTY sur un PC AZERTY
+def test_code_deforme_par_le_clavier_azerty(client, app, magasin):
+    """« èààà614155 » est le code 7000614155 tapé par un lecteur QWERTY sur un clavier AZERTY."""
+    pid = _creer(client, magasin, "Savon", code="èààà614155")
+    with app.app_context():
+        assert db.tables.produits.find_one({"_id": ObjectId(pid)})["code_barre"] == "7000614155"
+    for code in ("7000614155", "èààà614155"):
+        r = client.get(f"/produits/code-barre/{code}", headers=_h(magasin, "admin"))
+        assert r.status_code == 200 and r.get_json()["_id"] == pid, (code, r.get_json())
+    # Le même code, sous l'une ou l'autre forme, ne peut pas servir à un second article.
+    assert client.post("/produits", data={"nom": "Autre", "prix": "100", "prix_achat": "50", "quantite": "1",
+                                          "unite": "u", "code_barre": "7000614155"},
+                       headers=_h(magasin, "admin"), content_type="multipart/form-data").status_code in (400, 409)
+
+
+def test_ancien_code_deforme_reste_reconnu(client, app, magasin):
+    """Code enregistré avant la correction (resté déformé en base) : le scan propre le retrouve."""
+    pid = _creer(client, magasin, "Jus")
+    with app.app_context():
+        db.tables.produits.update_one({"_id": ObjectId(pid)}, {"$set": {"code_barre": "_(àààà(ç'à&é"}})
+    r = client.get("/produits/code-barre/850000594012", headers=_h(magasin, "admin"))
+    assert r.status_code == 200 and r.get_json()["_id"] == pid
+
+
+def test_vrai_code_avec_tiret_inchange(client, app, magasin):
+    pid = _creer(client, magasin, "Pièce", code="2024-001")
+    with app.app_context():
+        assert db.tables.produits.find_one({"_id": ObjectId(pid)})["code_barre"] == "2024-001"

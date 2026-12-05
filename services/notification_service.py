@@ -9,25 +9,26 @@ from models.client_model import ClientModel
 
 
 def notifier_manager_ristourne(livraison_id, client_id, livreur_id , montant_total, montant_paye, ristourne, date_livraison):
-    # Récupérer les nom du clients et du livreur
-    client_data = ClientModel.get_client_by_id(client_id)
-    if client_data:
-        client_data.pop("_id", None)  # Supprimer l'ID
-    # extraire juste le nom du client
-    nom_client = client_data.get("name", "") + " " + client_data.get("first_name", "") if client_data else ""
+    """Prévient le manager qu'une vente avec ristourne attend sa validation."""
+    client_data = ClientModel.get_client_by_id(client_id) or {}
+    nom_client = (client_data.get("nom") or "").strip() or "inconnu"
 
-    livreur_data = UserModel.get_user_by_id(livreur_id)
-    
-    # extraire juste le nom du livreur
-    nom_livreur = livreur_data.get("name", "") + " " + livreur_data.get("first_name", "") if livreur_data else ""
-    
-    client_data = ClientModel.get_client_by_id(client_id)
-    
-    nom_client = client_data.get("nom", "") 
-    
+    livreur_data = UserModel.get_user_by_id(livreur_id) or {}
+    nom_livreur = f"{livreur_data.get('first_name', '')} {livreur_data.get('name', '')}".strip() or "un membre de l'équipe"
+
+    def montant(v):
+        try:
+            return f"{float(v or 0):,.0f}".replace(",", " ")
+        except (TypeError, ValueError):
+            return str(v)
+
+    quand = f"du {date_livraison:%d/%m/%Y} " if hasattr(date_livraison, "strftime") else ""
     NotificationModel.create_notification({
-        "title": "Livraison avec ristourne",
-        "message": f"Une livraison avec ristourne a été effectuée le {date_livraison} par le livreur nommé {nom_livreur} au client {nom_client}. Montant total : {montant_total}, montant payé : {montant_paye} , ristourne : {ristourne}. Bien vouloir valider ou rejeter le montant de la livraison ID : {livraison_id}",
-        "type": "info",
-        "lien": f"/livraisons/{livraison_id}",
+        "title": "Vente avec ristourne",
+        "message": (f"Vente {quand}par {nom_livreur} au client {nom_client} : total {montant(montant_total)}, "
+                    f"payé {montant(montant_paye)}, ristourne {montant(ristourne)}. "
+                    "Ouvrez la vente pour valider ou refuser la ristourne."),
+        "type": "warning",
+        # Lien vers la fiche de la vente (avant : /livraisons/…, page inexistante).
+        "lien": f"/admin/dashboard/deliverys/detaillivrason/{livraison_id}",
     })

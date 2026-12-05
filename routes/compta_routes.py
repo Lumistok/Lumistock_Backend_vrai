@@ -10,6 +10,7 @@ from services.rapport_service import periode
 from utils.decorators import role_required
 from utils.decorators import permission_requise
 from utils.inject_magasin_id import inject_magasin_id
+from utils.heure import maintenant as heure_magasin
 
 compta_bp = Blueprint("compta_bp", __name__)
 
@@ -191,7 +192,7 @@ def get_impots():
     def calcul():
         from datetime import datetime
         try:
-            annee = int(request.args.get("annee") or datetime.now().year)
+            annee = int(request.args.get("annee") or heure_magasin().year)
         except ValueError:
             raise ValueError("Année invalide.")
         if not 2000 <= annee <= 2100:

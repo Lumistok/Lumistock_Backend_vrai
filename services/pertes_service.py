@@ -4,6 +4,7 @@ from models.client_model import ClientModel
 from bson import ObjectId
 from datetime import date, datetime, timedelta
 from dateutil.relativedelta import relativedelta
+from utils.heure import aujourdhui as jour_magasin
 
 
 def get_week_date_range(year, week):
@@ -45,7 +46,7 @@ def get_pertes_par_periode_total(livreur_id, granularite="jour", page=0, magasin
 
         ristournes_par_periode[key] += (montant_initial - montant_paye)
 
-    now = date.today()
+    now = jour_magasin()
     periodes = []
     
     if granularite == "jour":

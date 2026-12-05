@@ -175,8 +175,9 @@ class UserModel:
     create_livreur = create_gerant
 
     @staticmethod
-    def create_caissier(name, first_name, email, password=None, magasin_id=None, telephone=None):
-        """Caissier : vend au comptoir depuis le stock du magasin et ne voit que ses ventes."""
+    def create_caissier(name, first_name, email, password=None, magasin_id=None, telephone=None, gerant_id=None):
+        """Caissier : vend au comptoir depuis le stock du magasin (ou de la boutique
+        de son gérant, gerant_id) et ne voit que ses ventes."""
         user = {
             "name": name,
             "first_name": first_name,
@@ -190,6 +191,8 @@ class UserModel:
         }
         if telephone:
             user["telephone"] = telephone
+        if gerant_id:
+            user["gerant_id"] = ObjectId(str(gerant_id))
         result = UserModel.get_collection().insert_one(user)
         return str(result.inserted_id)
 
@@ -294,7 +297,18 @@ class UserModel:
         livreurs = UserModel.get_collection().find(
             {"role": {"$in": LOGISTICS_ROLES}, "magasin_id": ObjectId(magasin_id)}
         )
-        return [{"id": str(livreur["_id"]), "name": livreur["name"], "first_name": livreur["first_name"]} for livreur in livreurs]
+        def boutique(livreur):
+            # Le gérant tient un sous-magasin : sa boutique (nom, type, ville).
+            b = livreur.get("boutique") if isinstance(livreur.get("boutique"), dict) else {}
+            return {
+                "nom_boutique": b.get("nom") or livreur.get("nom_boutique") or None,
+                "type_boutique": b.get("type") or None,
+                "ville_boutique": b.get("ville") or None,
+            }
+
+        return [{"id": str(livreur["_id"]), "name": livreur["name"], "first_name": livreur["first_name"],
+                 "is_active": bool(livreur.get("is_active", True)), **boutique(livreur)}
+                for livreur in livreurs]
     
     @staticmethod
     def delete_user(user_id):

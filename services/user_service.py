@@ -248,8 +248,13 @@ def max_caissiers(magasin):
     return int(valeur) if isinstance(valeur, (int, float)) else MAX_CAISSIERS_DEFAUT
 
 
-def create_caissier(name, first_name, email, magasin_id, telephone=None):
-    """Crée un compte caissier et lui envoie un lien d'invitation."""
+def create_caissier(name, first_name, email, magasin_id, telephone=None, gerant_id=None):
+    """Crée un compte caissier et lui envoie un lien d'invitation.
+
+    :param gerant_id: caissier d'un gérant : il vendra le stock de la boutique
+        de ce gérant (sinon celui du magasin). La licence du magasin compte
+        tous les caissiers, ceux des gérants compris.
+    """
     magasin = MagasinModel.get_magasin_by_id(magasin_id)
     if not magasin:
         return {"error": "Magasin introuvable."}, 404
@@ -261,7 +266,7 @@ def create_caissier(name, first_name, email, magasin_id, telephone=None):
         return {"error": "Un compte avec cet email existe déjà."}, 400
     try:
         user_id = UserModel.create_caissier(name=name, first_name=first_name, email=email,
-                                            magasin_id=magasin_id, telephone=telephone)
+                                            magasin_id=magasin_id, telephone=telephone, gerant_id=gerant_id)
     except Exception as e:
         return {"error": f"Erreur lors de la création du compte caissier : {str(e)}"}, 500
     envoye = envoyer_invitation(user_id)

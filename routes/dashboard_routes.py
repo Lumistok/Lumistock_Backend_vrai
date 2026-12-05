@@ -12,6 +12,7 @@ get_nombre_livraisons_total_par_livreur,
 get_nombre_produits_uniques_par_livreur,
 get_nombre_clients_uniques_par_livreur,
 )
+from utils.heure import maintenant as heure_magasin
 from utils.inject_magasin_id import inject_magasin_id
 from services.stats_manager_service import (
     get_chiffre_affaires_total,
@@ -92,7 +93,9 @@ def get_stock_livreur_par_categorie():
     livreur_id = get_jwt_identity()
     #print("Livreur ID depuis le token :", livreur_id)
     try:
-        result = get_stock_par_categorie_pour_livreur(livreur_id)
+        from routes.caisse_routes import _sans_couts
+        # Le gérant ne voit pas les coûts d'achat (comme le caissier).
+        result = _sans_couts(get_stock_par_categorie_pour_livreur(livreur_id))
         return jsonify(result), 200
     except Exception as e:
         return jsonify({"message": "Erreur lors de la récupération du stock", "error": str(e)}), 500
@@ -719,7 +722,7 @@ def route_produits_total_manager():
         result = get_nombre_produits_livres()
         return jsonify(result), 200
     except Exception as e:
-        return jsonify({"message": "Erreur lors de la récupération du nombre de produits", "error": str(e)}), 500
+        return jsonify({"message": "Erreur lors de la récupération du nombre d'articles", "error": str(e)}), 500
     
     
     
@@ -1048,7 +1051,7 @@ def get_risk_evolution():
         from models.user_model import UserModel
         from flask_jwt_extended import get_jwt
         
-        year = request.args.get("year", datetime.now().year, type=int)
+        year = request.args.get("year", heure_magasin().year, type=int)
         
         # Récupérer l'utilisateur courant pour avoir le magasin_id
         current_user_id = get_jwt_identity()
@@ -1240,3 +1243,37 @@ def route_profil_magasin():
     from services.profil_magasin_service import profil_magasin
 
     return jsonify(profil_magasin(inject_magasin_id({})["magasin_id"])), 200
+
+
+@dashboard_bp.route("/livreurs/stats/vue-ensemble", methods=["GET"])
+@jwt_required()
+@livreur_required
+def route_vue_ensemble_gerant():
+    """
+    Tableau de bord du gérant : ses ventes, ses clients et son stock
+    (même format que /managers/stats/vue-ensemble, sans coûts d'achat).
+    ---
+    tags:
+      - Dashboard
+    parameters:
+      - in: query
+        name: jours
+        type: integer
+        enum: [7, 30, 90, 365]
+        default: 30
+    responses:
+      200:
+        description: Indicateurs, série, paiements, classements, créances, stock et ventes récentes du gérant.
+      400:
+        description: Période invalide.
+    """
+    from models.user_model import UserModel
+    from services.stats_gerant_service import get_vue_ensemble_gerant
+
+    gerant = UserModel.get_user_by_id(get_jwt_identity())
+    if not gerant or not gerant.get("magasin_id"):
+        return jsonify({"message": "Compte gérant introuvable."}), 404
+    try:
+        return jsonify(get_vue_ensemble_gerant(gerant, int(request.args.get("jours", 30)))), 200
+    except ValueError as e:
+        return jsonify({"message": str(e)}), 400
