@@ -1,0 +1,109 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  checks:
+    name: Checks (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt ruff
+      - name: Lint (syntax errors and undefined names)
+        run: ruff check . --select E9,F63,F7,F82 --output-format github
+      - name: Compile every file
+        run: python -m compileall -q .
+      - name: Tests
+        run: python -m pytest -q -p no:cacheprovider --no-cov -W ignore
+
+  database:
+    name: Schema on ${{ matrix.db.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        db:
+          - { name: "MySQL 8.4", image: "mysql:8.4" }
+          - { name: "MariaDB 11", image: "mariadb:11" }
+    services:
+      db:
+        image: ${{ matrix.db.image }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MARIADB_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: lumistok_ci
+          MARIADB_DATABASE: lumistok_ci
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -pci-root || mariadb-admin ping -h 127.0.0.1 -uroot -pci-root"
+          --health-interval 5s --health-retries 30
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: "3306"
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ci-root
+      MYSQL_DATABASE: lumistok_ci
+      SECRET_KEY: ci-secret-key-at-least-32-characters-long-aaaa
+      JWT_SECRET_KEY: ci-jwt-secret-at-least-32-characters-long-bbbb
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Create the schema
+        run: python -m scripts.migrate_database
+      - name: Schema is complete
+        run: python -m scripts.migrate_database --check
+      - name: Migration can run twice
+        run: python -m scripts.migrate_database
+
+  release:
+    name: Release
+    needs: [checks, database]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Next version
+        id: version
+        run: bash .github/scripts/next-version.sh >> "$GITHUB_OUTPUT"
+      - name: Create the release
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git archive --format=tar.gz --prefix="lumistok-backend-${TAG}/" -o "lumistok-backend-${TAG}.tar.gz" HEAD
+          gh release create "$TAG" "lumistok-backend-${TAG}.tar.gz" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

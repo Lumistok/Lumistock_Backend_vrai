@@ -7,6 +7,7 @@ from bson import ObjectId
 from datetime import datetime
 from extensions import db
 from models.user_model import UserModel
+from models.magasin_model import MagasinModel
 from models.livraison_model import LivraisonModel
 from utils.jwt_token import generate_token
 
@@ -14,6 +15,9 @@ from utils.jwt_token import generate_token
 def setup_manager_and_livraisons(app):
     with app.app_context():
         magasin_id = "662c0cbf6b5a4a1f25facc22"
+        # Magasin actif : sans lui, le contrôle des jetons (app.py) refuse la requête.
+        if not MagasinModel.get_collection().find_one({"_id": ObjectId(magasin_id)}):
+            MagasinModel.get_collection().insert_one({"_id": ObjectId(magasin_id), "nom": "Magasin test", "is_active": True})
         manager_id = UserModel.get_collection().insert_one({
             "name": "Manager",
             "first_name": "Test",
@@ -35,6 +39,8 @@ def setup_manager_and_livraisons(app):
             "statut_livraison": "livrée",
             "created_at": datetime.utcnow()
         }).inserted_id
+        # Comptes actifs, comme après une validation réelle.
+        db.tables.users.update_many({"magasin_id": ObjectId(magasin_id)}, {"$set": {"is_active": True}})
         yield {
             "manager_id": str(manager_id),
             "magasin_id": magasin_id
