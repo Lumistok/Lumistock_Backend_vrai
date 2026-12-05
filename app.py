@@ -22,6 +22,18 @@ def _fixer_fuseau(fuseau):
     if fuseau and hasattr(time, "tzset"):
         os.environ["TZ"] = fuseau
         time.tzset()
+    elif fuseau:
+        # Windows n'a pas time.tzset() : le processus garde le fuseau de la
+        # machine. Il doit alors être réglé sur celui des magasins (Douala :
+        # « W. Central Africa Standard Time »), sinon les ventes faites près de
+        # minuit sont rangées le mauvais jour. On le signale au démarrage.
+        import logging
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        if datetime.now().astimezone().utcoffset() != datetime.now(ZoneInfo(fuseau)).utcoffset():
+            logging.getLogger(__name__).warning(
+                "Fuseau de la machine différent de APP_TIMEZONE=%s : réglez le fuseau de Windows "
+                "sur celui des magasins, sinon les rapports et la comptabilité seront décalés.", fuseau)
 
 
 def _verifier_secrets(app):
