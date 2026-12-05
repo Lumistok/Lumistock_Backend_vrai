@@ -331,4 +331,16 @@ def test_fiche_article_numeros_de_serie_pour_le_caissier(client, app, magasins):
     f = client.get(f"/caisse/articles/{pid}", headers=_h_user(cid, "caissier")).get_json()
     assert [n["numero_serie"] for n in f["numeros_serie"]] == ["SN-001", "SN-002"]
     assert all(n["statut"] == "en_stock" and n["historique"] for n in f["numeros_serie"])
-    assert "777" not in str(f) and "cout" not in str(f)
+    # Le coût d'achat (777) ne doit apparaître dans aucune valeur. On compare les
+    # valeurs, pas le texte : un identifiant ou une date peut contenir « 777 ».
+    def valeurs(o):
+        if isinstance(o, dict):
+            for v in o.values():
+                yield from valeurs(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from valeurs(v)
+        else:
+            yield o
+    assert not any(isinstance(v, (int, float)) and not isinstance(v, bool) and v == 777 for v in valeurs(f))
+    assert "cout" not in str(f)
