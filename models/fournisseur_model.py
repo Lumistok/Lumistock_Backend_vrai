@@ -16,10 +16,14 @@ class FournisseurModel:
         Crée un nouveau fournisseur.
         """
         # Vérifier si un fournisseur avec le même nom existe déjà dans ce magasin
-        existing = FournisseurModel.get_collection().find_one({
-            "nom": data["nom"],
-            "magasin_id": ObjectId(data["magasin_id"])
-        })
+        from utils.noms import nettoyer_nom
+
+        data["nom"] = nettoyer_nom(data["nom"])
+        if not data["nom"]:
+            return {"error": "Le nom du fournisseur est obligatoire."}, 400
+        # Même magasin seulement (casse et espaces ignorés) : un autre magasin
+        # peut avoir le même fournisseur.
+        existing = FournisseurModel.homonyme(data["magasin_id"], data["nom"])
         if existing:
             return {
                 "error": "Ce fournisseur existe déjà dans ce magasin"
@@ -48,6 +52,17 @@ class FournisseurModel:
         }
 
     @staticmethod
+    def homonyme(magasin_id, nom, exclude_id=None):
+        """Fournisseur du magasin portant déjà ce nom (casse et espaces ignorés), ou None."""
+        from utils.noms import cle_nom
+
+        cle = cle_nom(nom)
+        for f in FournisseurModel.get_collection().find({"magasin_id": ObjectId(str(magasin_id))}, {"_id": 1, "nom": 1}):
+            if cle_nom(f.get("nom")) == cle and str(f["_id"]) != str(exclude_id):
+                return f
+        return None
+
+    @staticmethod
     def get_all_by_magasin(magasin_id):
         """
         Récupère tous les fournisseurs d'un magasin.
@@ -69,22 +84,48 @@ class FournisseurModel:
         return fournisseur
 
     @staticmethod
-    def update_fournisseur(fournisseur_id, data):
-        """
-        Met à jour un fournisseur.
-        """
-        update_data = {k: v for k, v in data.items() if k in ["nom", "pays", "ville", "telephone", "email", "adresse"]}
-        
-        result = FournisseurModel.get_collection().update_one(
-            {"_id": ObjectId(fournisseur_id)},
-            {"$set": update_data}
-        )
-        return result.modified_count > 0
+    def get_for_magasin(fournisseur_id, magasin_id):
+        """Fournisseur du magasin donné, ou None (identifiant invalide ou autre magasin)."""
+        if not ObjectId.is_valid(str(fournisseur_id)) or not ObjectId.is_valid(str(magasin_id)):
+            return None
+        return FournisseurModel.get_collection().find_one({
+            "_id": ObjectId(str(fournisseur_id)),
+            "magasin_id": ObjectId(str(magasin_id)),
+        })
 
     @staticmethod
-    def delete_fournisseur(fournisseur_id):
+    def update_fournisseur(fournisseur_id, magasin_id, data):
         """
-        Supprime un fournisseur.
+        Met à jour un fournisseur du magasin.
         """
-        result = FournisseurModel.get_collection().delete_one({"_id": ObjectId(fournisseur_id)})
+        update_data = {k: v for k, v in data.items() if k in ["nom", "pays", "ville", "telephone", "email", "adresse"]}
+        if not update_data:
+            return False
+        update_data["updated_at"] = datetime.utcnow()
+
+        result = FournisseurModel.get_collection().update_one(
+            {"_id": ObjectId(str(fournisseur_id)), "magasin_id": ObjectId(str(magasin_id))},
+            {"$set": update_data}
+        )
+        return result.matched_count > 0
+
+    @staticmethod
+    def est_utilise(fournisseur_id):
+        """Le fournisseur figure-t-il sur une facture ou une fiche produit ?
+
+        Ces documents gardent sa référence : le supprimer les rendrait orphelins.
+        """
+        oid = ObjectId(str(fournisseur_id))
+        return bool(
+            db.tables.factures_fournisseurs.find_one({"fournisseur_id": oid}, {"_id": 1})
+            or db.tables.produits.find_one({"fournisseur_id": oid}, {"_id": 1})
+        )
+
+    @staticmethod
+    def delete_fournisseur(fournisseur_id, magasin_id):
+        """
+        Supprime un fournisseur du magasin.
+        """
+        result = FournisseurModel.get_collection().delete_one(
+            {"_id": ObjectId(str(fournisseur_id)), "magasin_id": ObjectId(str(magasin_id))})
         return result.deleted_count > 0

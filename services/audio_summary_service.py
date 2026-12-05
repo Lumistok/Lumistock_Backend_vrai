@@ -3,16 +3,17 @@
 import logging
 
 from models.user_model import UserModel
-from services.ia_contexte import IAErreur, IANonConfiguree, appeler_ia, date_locale_texte, faits_en_texte, faits_utilisateur
+from services.ia_contexte import IAErreur, IANonConfiguree, appeler_ia, date_locale_texte, donnees_veille
 from services.voix_ia import texte_en_mp3
 
 journal = logging.getLogger(__name__)
 
-CONSIGNES = """Tu es l'assistant vocal de Lumistock. Tu fais un compte rendu oral à {nom}, {role} du magasin.
-Commence par « Bonjour {nom} ». En 90 mots environ, donne : les ventes et l'encaissé de la période, les clients qui doivent le plus,
-les produits qui vont manquer ou sont en rupture, et une seule action prioritaire.
-Utilise uniquement les données fournies, n'invente rien. Texte destiné à être lu à voix haute : phrases simples,
-montants arrondis (ex. « 4 millions 360 mille francs »), aucune liste, aucun symbole, aucun Markdown. Français."""
+CONSIGNES = """Tu es l'assistant vocal de Lumistock. Tu fais à {nom}, {role}, le compte rendu de la JOURNÉE D'HIER{portee}.
+Commence par « Bonjour {nom} ». En 100 mots environ, donne : les ventes d'hier (nombre, chiffre d'affaires, encaissé, crédit),
+les articles les plus vendus hier{vendeurs}, puis les clients qui doivent le plus et les articles en rupture ou qui vont manquer,
+et termine par une seule action prioritaire pour aujourd'hui. S'il n'y a eu aucune vente hier, dis-le simplement.
+Ne parle pas des 30 derniers jours. Utilise uniquement les données fournies, n'invente rien. Texte destiné à être lu à voix haute :
+phrases simples, montants arrondis (ex. « 4 millions 360 mille francs »), aucune liste, aucun symbole, aucun Markdown. Français."""
 
 
 def _nom(user):
@@ -27,11 +28,15 @@ class AudioSummaryService:
             return "Bonjour. Je n'ai pas trouvé les informations de votre compte."
         nom = _nom(user)
         role = {"admin": "administrateur", "manager": "manager"}.get(user.get("role"), "gérant")
+        magasin_entier = user.get("role") in ("admin", "manager")
         try:
             return appeler_ia(
                 [
-                    {"role": "system", "content": CONSIGNES.format(nom=nom, role=role)},
-                    {"role": "user", "content": f"Nous sommes le {date_locale_texte()}.\n\n{faits_en_texte(faits_utilisateur(user))}"},
+                    {"role": "system", "content": CONSIGNES.format(
+                        nom=nom, role=role,
+                        portee=" pour tout le magasin" if magasin_entier else " sur ses propres ventes et son stock",
+                        vendeurs=" et qui a le plus vendu" if magasin_entier else "")},
+                    {"role": "user", "content": f"Nous sommes le {date_locale_texte()}.\n\n{donnees_veille(user)}"},
                 ],
                 temperature=0.5,
                 max_tokens=400,

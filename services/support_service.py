@@ -15,8 +15,6 @@ Contrôle d'accès : un administrateur ne voit que SES conversations ; le staff
 les voit toutes.
 """
 from datetime import datetime, timedelta
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 from html import escape
 
 from bson import ObjectId
@@ -91,6 +89,15 @@ def serialiser_message(m):
     }
 
 
+def _email_admin(admin_id):
+    """E-mail de l'administrateur de la conversation (None si introuvable).
+    Celui du personnel Lumistock n'est jamais envoyé aux magasins."""
+    if not admin_id or not ObjectId.is_valid(str(admin_id)):
+        return None
+    admin = db.tables.users.find_one({"_id": ObjectId(str(admin_id))})
+    return (admin or {}).get("email") or None
+
+
 def serialiser(conv, cote, messages=None):
     donnees = {
         "id": str(conv["_id"]),
@@ -99,6 +106,8 @@ def serialiser(conv, cote, messages=None):
         "initie_par": conv.get("initie_par"),
         "admin_id": conv.get("admin_id"),
         "admin_nom": conv.get("admin_nom"),
+        # Pour la fiche au survol de l'avatar (comme la liste des utilisateurs).
+        "admin_email": _email_admin(conv.get("admin_id")),
         "magasin_id": str(conv.get("magasin_id")) if conv.get("magasin_id") else None,
         "magasin_nom": conv.get("magasin_nom"),
         "staff_nom": conv.get("staff_nom"),
@@ -274,30 +283,25 @@ def _doit_prevenir(conv, destinataire):
 
 
 def _email(conv, auteur_nom, texte, destinataire_email, pour, nouvelle):
-    from utils.email import lien_frontend
+    from utils.email import habiller, lien_frontend, message_email
 
     chemin = "/superadmin/dashboard/support" if pour == "staff" else "/admin/dashboard/support"
     lien = lien_frontend(f"{chemin}?c={conv['_id']}")
     origine = f"{auteur_nom} ({conv.get('magasin_nom') or 'magasin'})" if pour == "staff" else f"{auteur_nom}, {NOM_EQUIPE}"
     titre = "Nouvelle conversation" if nouvelle else "Nouveau message"
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"{titre} : {conv.get('sujet')} — Lumistock"
-    msg["From"] = current_app.config.get("MAIL_SENDER")
-    msg["To"] = destinataire_email
+    sujet = f"{titre} : {conv.get('sujet')} — Lumistock"
     extrait = texte if len(texte) <= 600 else texte[:600] + "…"
     plain = f"Bonjour,\n\n{origine} vous a écrit sur Lumistock (« {conv.get('sujet')} ») :\n\n{extrait}\n\nRépondre : {lien}\n"
     html = (
-        '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#0f172a;max-width:600px">'
-        f"<p>Bonjour,</p><p><strong>{escape(origine)}</strong> vous a écrit sur Lumistock "
-        f"(« {escape(conv.get('sujet') or '')} ») :</p>"
-        f'<blockquote style="margin:0;padding:12px 16px;border-left:3px solid #3b0764;background:#faf5ff;color:#334155">'
+        f'<h1 style="margin:0 0 18px;font-family:Arial,sans-serif;font-size:22px;line-height:28px;color:#0F172A">{titre}</h1>'
+        f"<p style=\"margin:0 0 14px\">Bonjour,</p><p style=\"margin:0 0 14px\"><strong>{escape(origine)}</strong> "
+        f"vous a écrit sur Lumistock (« {escape(conv.get('sujet') or '')} ») :</p>"
+        '<blockquote style="margin:0;padding:14px 18px;border-left:3px solid #3b0764;background:#FAF5FF;'
+        'border-radius:6px;color:#334155;font-size:15px;line-height:23px">'
         f"{escape(extrait).replace(chr(10), '<br>')}</blockquote>"
-        f'<p style="margin:28px 0"><a href="{escape(lien)}" style="background:#3b0764;color:#ffffff;padding:12px 22px;'
-        'border-radius:8px;text-decoration:none;font-weight:bold">Répondre</a></p></div>'
+        + '<table cellspacing="0" cellpadding="0" role="presentation" style="border-collapse:collapse;margin:28px 0 8px"><tr><td bgcolor="#3b0764" style="border-radius:10px;background-color:#3b0764"><a href="{lien}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:10px">{texte}</a></td></tr></table>'.format(lien=escape(lien), texte="Répondre")
     )
-    msg.attach(MIMEText(plain, "plain", "utf-8"))
-    msg.attach(MIMEText(html, "html", "utf-8"))
-    return msg
+    return message_email(sujet, destinataire_email, plain, habiller(html, sujet))
 
 
 def _prevenir(conv, auteur_cote, texte, nouvelle=False):

@@ -2,34 +2,27 @@ from werkzeug.utils import secure_filename
 from flask import current_app
 import os
 from bson import ObjectId
-from models.client_model import ClientModel
+from models.client_model import ClientModel, NOM_CLIENT_PAR_DEFAUT, est_nom_client_par_defaut  # noqa: F401
 from models.livraison_model import LivraisonModel
 from models.user_model import UserModel
 from utils.re import clean_string
+from utils.dates import iso_utc
+from utils.heure import maintenant as heure_magasin
 
-NOM_CLIENT_PAR_DEFAUT = "Autres"  # client de passage, créé automatiquement
 EXTENSIONS_PHOTO = {"png", "jpg", "jpeg", "webp", "gif"}
 
 
-def normaliser_telephone(telephone):
-    """Numéro au format international : « +237690112233 ».
+def normaliser_telephone(telephone, pays=None):
+    """Numéro au format international : « +237690112233 », « +33612345678 »…
 
-    Les anciens numéros saisis sans indicatif (9 chiffres, ou 237 + 9 chiffres)
-    sont camerounais. Le numéro fictif du client de passage reste tel quel.
+    Un numéro saisi sans indicatif est du pays du magasin (``pays``, sinon celui
+    du magasin de l'utilisateur connecté) ; sans pays connu, il est camerounais
+    (9 chiffres), comme les anciens numéros. Le numéro fictif du client de
+    passage reste tel quel.
     """
-    brut = str(telephone or "").strip()
-    chiffres = "".join(c for c in brut if c.isdigit())
-    if not chiffres:
-        return None
-    if brut.startswith("+"):
-        return "+" + chiffres
-    if set(chiffres) == {"0"}:
-        return chiffres
-    if len(chiffres) == 9:
-        return "+237" + chiffres
-    if len(chiffres) == 12 and chiffres.startswith("237"):
-        return "+" + chiffres
-    return chiffres
+    from utils.pays import numero_international, pays_courant
+
+    return numero_international(telephone, pays if pays is not None else pays_courant())
 
 
 def _client_meme_telephone(telephone, magasin_id, sauf_id=None):
@@ -151,16 +144,16 @@ def update_client_service(client, data):
         doublon = _client_meme_telephone(data["telephone"], client["magasin_id"], sauf_id=client["_id"])
         if doublon:
             return {"message": f"Ce numéro est déjà utilisé par le client « {doublon.get('nom', '')} »"}, 409
-    if client.get("nom") == NOM_CLIENT_PAR_DEFAUT and "nom" in data and data["nom"] != NOM_CLIENT_PAR_DEFAUT:
-        return {"message": "Le client de passage « Autres » ne peut pas être renommé"}, 400
+    if est_nom_client_par_defaut(client.get("nom")) and "nom" in data and data["nom"] != client.get("nom"):
+        return {"message": f"Le client de passage « {NOM_CLIENT_PAR_DEFAUT} » ne peut pas être renommé"}, 400
     ClientModel.update_client(client["_id"], data)
     return {"message": "Client mis à jour avec succès"}, 200
 
 
 def delete_client_service(client):
     """Met un client à la corbeille, sauf s'il reste de l'argent en jeu."""
-    if client.get("nom") == NOM_CLIENT_PAR_DEFAUT:
-        return {"message": "Le client de passage « Autres » ne peut pas être supprimé"}, 400
+    if est_nom_client_par_defaut(client.get("nom")):
+        return {"message": f"Le client de passage « {NOM_CLIENT_PAR_DEFAUT} » ne peut pas être supprimé"}, 400
     solde = float(client.get("montant_en_caisse", 0) or 0)
     if solde > 0:
         return {"message": f"Ce client a encore {solde:,.0f} CFA sur son compte : retirez-les avant de le supprimer".replace(",", " ")}, 400
@@ -192,7 +185,7 @@ def tracer_compte_client(client_id, montant, mode="cash", par=None, nature="depo
     from bson import ObjectId
 
     ClientModel.get_collection().update_one({"_id": ObjectId(str(client_id))}, {"$push": {"mouvements_compte": {
-        "date": datetime.now(), "montant": round(float(montant), 2), "mode": mode or "cash",
+        "date": heure_magasin(), "montant": round(float(montant), 2), "mode": mode or "cash",
         "nature": nature, "par": str(par) if par else None,
     }}})
 
@@ -373,12 +366,17 @@ def get_meilleurs_clients_total():
 
 
 # Récupérer tous les clients d'un magasin avec pour chacun le nombre de livraison concernant chaque client
-def get_clients_magasins(filters=None, magasin_id=None):
-    """Tous les clients du magasin (y compris sans vente), avec leurs chiffres."""
+def get_clients_magasins(filters=None, magasin_id=None, livreur_id=None):
+    """Tous les clients du magasin (y compris sans vente), avec leurs chiffres.
+
+    :param livreur_id: gérant : seulement SES clients (ceux à qui il a vendu
+        et ceux qu'il a créés), avec les chiffres de SES ventes et de SES
+        dettes d'ouverture. Même format que pour l'admin (écran partagé).
+    """
     from utils.inject_magasin_id import inject_magasin_id
     if magasin_id is None:
         magasin_id = inject_magasin_id({})["magasin_id"]
-    livraisons = LivraisonModel.get_all_livraisons(magasin_id)
+    livraisons = LivraisonModel.get_all_livraisons(magasin_id, livreur_id=livreur_id)
 
     stats = {}
     for livraison in livraisons:
@@ -392,10 +390,13 @@ def get_clients_magasins(filters=None, magasin_id=None):
 
     from services.compte_client_service import restes_ouverture
     clients_info = ClientModel.get_all_clients(magasin_id)
+    if livreur_id:
+        clients_info = [c for c in clients_info
+                        if str(c["_id"]) in stats or str(c.get("created_by") or "") == str(livreur_id)]
     for client in clients_info:
         stats.setdefault(str(client["_id"]), {
             "client_id": str(client["_id"]), "nombre_livraisons": 0, "montant_total": 0, "dette": 0})
-    for client_id, reste in restes_ouverture(magasin_id).items():
+    for client_id, reste in restes_ouverture(magasin_id, cree_par=livreur_id).items():
         if client_id in stats:
             stats[client_id]["dette"] += reste
             stats[client_id]["dette_ouverture"] = reste
@@ -425,11 +426,11 @@ def get_clients_magasins(filters=None, magasin_id=None):
                 "montant_en_caisse": round(float(client.get("montant_en_caisse", 0) or 0), 2),
                 "dette": round(stats[cid]["dette"], 2),
                 "dette_ouverture": stats[cid].get("dette_ouverture", 0),
-                "par_defaut": client.get("nom") == NOM_CLIENT_PAR_DEFAUT,
+                "par_defaut": est_nom_client_par_defaut(client.get("nom")),
                 "created_by": str(client.get("created_by") or ""),
                 "created_by_name": "",
                 "created_by_first_name": "",
-                "created_at": client["created_at"].isoformat() if hasattr(client.get("created_at"), "isoformat") else client.get("created_at"),
+                "created_at": iso_utc(client.get("created_at")),
             })
 
             creator_id = str(client.get("created_by", ""))
@@ -549,13 +550,24 @@ def get_clients_with_debt_by_magasin(magasin_id=None, livreur_id=None):
         stats[client_id]["nombre_livraisons"] += 1
         stats[client_id]["montant_total"] += livraison.get("montant_total", 0)
         stats[client_id]["montant_paye"] += livraison.get("montant_paye", 0)
+        # Ventes non soldées, datées : l'écran des dettes filtre par période.
+        reste = round(float(livraison.get("montant_total") or 0) - float(livraison.get("montant_paye") or 0), 2)
+        if reste > 0.004:
+            stats[client_id].setdefault("impayes", []).append({
+                "date": iso_utc(livraison.get("date_commande") or livraison.get("created_at")),
+                "reste": reste,
+                "livraison_id": str(livraison["_id"]),
+            })
 
     # Dettes d'ouverture (pour un gérant : celles qu'il a saisies)
-    from services.compte_client_service import restes_ouverture
+    from services.compte_client_service import dettes_ouverture_datees, restes_ouverture
     if magasin_id is None:
         from utils.inject_magasin_id import inject_magasin_id
         magasin_id = inject_magasin_id({})["magasin_id"]
     _ajouter_dettes_ouverture(stats, restes_ouverture(magasin_id, cree_par=livreur_id), livreur_id="")
+    for client_id, (reste, date) in dettes_ouverture_datees(magasin_id, cree_par=livreur_id).items():
+        if client_id in stats:
+            stats[client_id].setdefault("impayes", []).append({"date": date, "reste": reste, "ouverture": True})
 
     # 3. Calcul de la dette pour chaque client
     for client_id in stats:

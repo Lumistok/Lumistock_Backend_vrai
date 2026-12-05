@@ -7,6 +7,15 @@ from dateutil.relativedelta import relativedelta
 from models.user_model import UserModel # Corrected import
 from models.produit_model import ProduitModel # Needed for Product name
 from models.charge_model import ChargeModel # Nouveau
+from utils.heure import maintenant as heure_magasin, aujourdhui as jour_magasin
+
+
+
+def _ca_ht(vente):
+    """Chiffre d'affaires HT d'une vente : articles après remises et retours,
+    sans TVA ni frais de retour (même règle que la page Finance)."""
+    from services.stats_staff_service import _ca_ht as ca
+    return ca(vente)
 
 
 def get_villes_livraison_total():
@@ -85,7 +94,7 @@ def get_chiffre_affaires_total():
     - Le chiffre d'affaires total du livreur (toutes périodes),
     - La variation du chiffre d'affaires de cette semaine par rapport à la précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
 
     # Semaine actuelle
     start_of_week = today - timedelta(days=today.weekday())  # Lundi
@@ -99,11 +108,11 @@ def get_chiffre_affaires_total():
 
     # Chiffre d'affaires de la semaine actuelle
     current_livraisons = LivraisonModel.get_livraisons_between_dates(start_date, end_date)
-    current_total = sum(l.get("montant_total", 0) for l in current_livraisons)
+    current_total = sum(_ca_ht(l) for l in current_livraisons)
 
     # Chiffre d'affaires de la semaine précédente
     previous_livraisons = LivraisonModel.get_livraisons_between_dates(previous_start, previous_end)
-    previous_total = sum(l.get("montant_total", 0) for l in previous_livraisons)
+    previous_total = sum(_ca_ht(l) for l in previous_livraisons)
 
     # Calcul de la variation
     if previous_total == 0:
@@ -113,7 +122,7 @@ def get_chiffre_affaires_total():
 
     # Chiffre d'affaires global (toutes périodes)
     all_livraisons = LivraisonModel.get_all_livraisons()
-    total = sum(l.get("montant_total", 0) for l in all_livraisons)
+    total = sum(_ca_ht(l) for l in all_livraisons)
 
     return {
         "valeur": round(total, 2),  # Chiffre d'affaires total toutes périodes
@@ -165,7 +174,7 @@ def get_revenus_par_periode_total(livreur_id=None, granularity='jour', page=0):
 
         revenus_par_periode[key] += montant
 
-    now = date.today()
+    now = jour_magasin()
     periodes = []
 
     if granularity == "jour":
@@ -284,7 +293,7 @@ def get_nombre_livraisons_total():
     - Le nombre total de livraisons effectuées (toutes périodes),
     - La variation par rapport à la semaine précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
 
     # Semaine actuelle
     # today.weekday() = 0  retourne le jour de la semaine (0 pour lundi à 6 pour dimanche).
@@ -330,7 +339,7 @@ def get_nombre_clients_total_livre():
     - Le nombre total de livraisons effectuées,
     - La variation du nombre de clients uniques cette semaine par rapport à la précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
     start_of_week = today - timedelta(days=today.weekday())
     start_date = datetime(start_of_week.year, start_of_week.month, start_of_week.day)
     end_date = today
@@ -376,7 +385,7 @@ def get_nombre_produits_livres():
     - La quantité totale de produits livrés (historique),
     - Et la variation sur les produits uniques par rapport à la semaine précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
     start_of_week = today - timedelta(days=today.weekday())
     start_date = datetime(start_of_week.year, start_of_week.month, start_of_week.day)
     end_date = today
@@ -435,12 +444,12 @@ def get_rapport_livraisons_dtailles(granularite="jour", date_ref=None, livreur_i
     - Optionnellement filtré par livreur.
     """
     if date_ref is None:
-        today = date.today()
+        today = jour_magasin()
     else:
         try:
             today = datetime.strptime(date_ref, "%Y-%m-%d").date()
         except ValueError:
-             today = date.today()
+             today = jour_magasin()
 
     start_date = None
     end_date = None
@@ -551,7 +560,7 @@ def get_rapport_livraisons_dtailles(granularite="jour", date_ref=None, livreur_i
         
         for p in l.get("produits", []):
             pid = str(p.get("produit_id"))
-            p_nom = produits_map.get(pid, "Produit supprimé")
+            p_nom = produits_map.get(pid, "Article supprimé")
             qte = int(p.get("quantite", 0))
             prix_u = float(p.get("prix", 0))
             prix_tot = qte * prix_u

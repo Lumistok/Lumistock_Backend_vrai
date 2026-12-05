@@ -11,35 +11,21 @@ def get_stock_par_categorie_pour_livreur(livreur_id):
         {"livreur_id": ObjectId(livreur_id)}
     ).sort("updated_at", -1)  # tri du plus récent au plus ancien
 
-    produits_par_categorie = {}
+    from services.produit_service import ranger_par_categorie
 
+    produits = []
     for stock in stocks:
         produit = ProduitModel.get_by_id(ObjectId(stock["produit_id"]))
         if not produit:
             continue
-
         produit["_id"] = str(produit["_id"])
-        produit["categorie_id"] = str(produit["categorie_id"])
+        # Article sans catégorie : il était ignoré (et faisait planter la liste).
+        produit["categorie_id"] = str(produit["categorie_id"]) if produit.get("categorie_id") else None
         produit["quantite_livreur"] = stock["quantite"]
         produit['image'] = f"{request.host_url}uploads/images/{produit['image']}" if produit.get("image") else None
-
-        if "mouvements_stock" in produit:
-            del produit["mouvements_stock"]
-
-        categorie_id = produit["categorie_id"]
-        if categorie_id not in produits_par_categorie:
-            categorie = CategorieModel.get_by_id(categorie_id)
-            if not categorie:
-                continue
-            categorie["_id"] = str(categorie["_id"])
-            categorie["produits"] = []
-
-            produits_par_categorie[categorie_id] = categorie
-
-        produits_par_categorie[categorie_id]["produits"].append(produit)
-        
-
-    return list(produits_par_categorie.values())
+        produit.pop("mouvements_stock", None)
+        produits.append(produit)
+    return ranger_par_categorie(produits, CategorieModel.get_by_id)
 
 # Récupérer les produits d'un livreur présent dans le stock
 # services/livreur_services.py
@@ -158,7 +144,7 @@ def retourner_stock_magasin(livreur_id, produits_data):
     Vérifie le stock du livreur avant le transfert.
     """
     if not produits_data:
-        return {"error": "Aucun produit spécifié"}, 400
+        return {"error": "Aucun article spécifié"}, 400
 
     # 1. Validation des stocks
     for item in produits_data:
@@ -166,11 +152,11 @@ def retourner_stock_magasin(livreur_id, produits_data):
         quantite = int(item.get("quantite", 0))
 
         if quantite <= 0:
-            return {"error": f"Quantité invalide pour le produit {produit_id}"}, 400
+            return {"error": f"Quantité invalide pour l'article {produit_id}"}, 400
 
         stock_actuel = StockLivreurModel.get_produit_quantite(livreur_id, produit_id)
         if stock_actuel < quantite:
-            return {"error": f"Stock insuffisant pour le produit {produit_id}. Disponible: {stock_actuel}, demandé: {quantite}"}, 400
+            return {"error": f"Stock insuffisant pour l'article {produit_id}. Disponible: {stock_actuel}, demandé: {quantite}"}, 400
 
     # 2. Exécution du transfert
     for item in produits_data:
@@ -190,7 +176,7 @@ def retourner_stock_magasin(livreur_id, produits_data):
                 type_mouvement="retour stock livreur"
             )
 
-    return {"message": "Produits retournés au magasin avec succès"}, 200
+    return {"message": "Articles retournés au magasin avec succès"}, 200
 
 
 

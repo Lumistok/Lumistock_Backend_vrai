@@ -38,8 +38,68 @@ from services.export_files_services import export_produits_to_excel
 from services.stats_staff_service import get_suggestions_service
 from services.stock_livreur_service import get_stock_livreur_avec_details
 from schemas.produit_schema import CreateProduitSchema, UpdateProduitSchema, ExpiredProductSchema, SolderAvarieSchema
+from utils.heure import maintenant as heure_magasin
 
 produit_bp = Blueprint("produit", __name__)
+
+
+# Libellés des champs d'un article, pour des erreurs de validation lisibles.
+LIBELLES_CHAMPS_ARTICLE = {
+    "nom": "Nom de l'article", "description": "Description", "prix": "Prix de vente unitaire",
+    "prix_achat": "Coût d'achat unitaire", "quantite": "Quantité initiale", "categorie_id": "Catégorie",
+    "fournisseur_id": "Fournisseur", "unite": "Unité de mesure", "code_barre": "Code-barre",
+    "conditionnements": "Conditionnements", "date_peremption": "Date de péremption",
+    "seuil_alerte": "Seuil d'alerte", "reference_fournisseur": "Référence fournisseur",
+    "numeros_serie": "Numéros de série",
+}
+# Champs facultatifs : une valeur vide (ou « undefined » / « null » envoyée par un
+# formulaire) vaut « non renseigné » au lieu de faire échouer la validation.
+_VIDES = ("", "undefined", "null", "None")
+_CHAMPS_FACULTATIFS = ("description", "categorie_id", "fournisseur_id", "code_barre", "date_peremption",
+                       "seuil_alerte", "reference_fournisseur", "prix_achat")
+
+
+def _sans_valeurs_vides(data, champs=_CHAMPS_FACULTATIFS):
+    for cle in champs:
+        if isinstance(data.get(cle), str) and data[cle].strip() in _VIDES:
+            data.pop(cle)
+    return data
+
+
+def _message_erreur(errors):
+    """{"prix_achat": ["Missing data for required field."]} -> « Coût d'achat unitaire : champ obligatoire. »"""
+    def texte(m):
+        m = m if isinstance(m, str) else str(m)
+        if "Missing data" in m or m.startswith("Champ obligatoire") or "minimum length" in m:
+            return "champ obligatoire"
+        if "Not a valid number" in m or "Not a valid integer" in m:
+            return "nombre attendu"
+        if "greater than or equal to" in m:
+            return "la valeur ne peut pas être négative"
+        if "Unknown field" in m:
+            return "champ inconnu"
+        return m
+    morceaux = []
+    for champ, messages in errors.items():
+        premier = messages[0] if isinstance(messages, list) and messages else messages
+        if isinstance(premier, dict):  # liste imbriquée (conditionnements)
+            premier = "valeur invalide"
+        morceaux.append(f"{LIBELLES_CHAMPS_ARTICLE.get(champ, champ)} : {texte(premier)}")
+    return " · ".join(morceaux) + "."
+
+
+def _erreurs_validation(errors):
+    return jsonify({"errors": errors, "message": _message_erreur(errors)}), 400
+
+
+def _lire_numeros_serie(data):
+    """Formulaire multipart : la liste des numéros de série arrive en JSON."""
+    if isinstance(data.get("numeros_serie"), str):
+        try:
+            valeur = json.loads(data["numeros_serie"])
+        except json.JSONDecodeError:
+            valeur = data["numeros_serie"].splitlines()
+        data["numeros_serie"] = [str(n) for n in valeur] if isinstance(valeur, list) else []
 
 
 def _produit_du_magasin(produit_id, in_corbeille=False):
@@ -55,7 +115,7 @@ def _produit_du_magasin(produit_id, in_corbeille=False):
         return None, (jsonify({"error": "Aucun magasin n'est associé à cet utilisateur."}), 403)
     produit = ProduitModel.get_for_magasin(produit_id, magasin_id, in_corbeille=in_corbeille)
     if not produit:
-        message = "Produit introuvable dans la corbeille" if in_corbeille else "Produit non trouvé"
+        message = "Article introuvable dans la corbeille" if in_corbeille else "Article non trouvé"
         return None, (jsonify({"error": message}), 404)
     return produit, None
 
@@ -242,10 +302,12 @@ def create_produit():
                 data["conditionnements"] = json.loads(data["conditionnements"])
             except json.JSONDecodeError:
                 data["conditionnements"] = []
-        
+        _lire_numeros_serie(data)
+        _sans_valeurs_vides(data)
+
         errors = CreateProduitSchema().validate(data)
         if errors:
-            return jsonify({"errors": errors}), 400
+            return _erreurs_validation(errors)
         return create_produit_service(data, image_file)
     except BadRequest as e:
         return jsonify({"message": str(e)}), 400
@@ -450,6 +512,18 @@ def get_produits_by_magasin():
 
     produits = get_produits_by_magasin_service(magasin_id, filters)
 
+    # Coût d'achat selon la méthode du magasin (FIFO : lot le plus ancien restant,
+    # LIFO : le plus récent, CMUP : moyenne). prix_achat reste le coût moyen du
+    # stock, qui sert à sa valeur dans les rapports.
+    from services import valorisation_service
+    methode = valorisation_service.get_methode(magasin_id)
+    for p in produits:
+        lots = p.get("lots")
+        p["methode_valorisation"] = methode
+        p["cout_achat_actuel"] = round(valorisation_service.cout_courant(lots, methode, p.get("prix_achat", 0)), 4) \
+            if lots else p.get("prix_achat", 0)
+        p["lots_restants"] = sum(1 for l in (lots or []) if float(l.get("quantite_restante") or 0) > 1e-9)
+
     for p in produits:
         p["_id"] = str(p["_id"])
         p["magasin_id"] = str(p["magasin_id"])
@@ -601,7 +675,7 @@ def export_produits_excel():
     buffer = export_produits_to_excel(produits)
 
     #  Sauvegarde locale dans un dossier temporaire
-    now = datetime.now().strftime("%Y%m%d_%H%M%S")
+    now = heure_magasin().strftime("%Y%m%d_%H%M%S")
     filename = f"produits_{now}.xlsx"
     save_path = os.path.join(current_app.root_path, "exports")
     os.makedirs(save_path, exist_ok=True)
@@ -893,10 +967,13 @@ def update_produit(produit_id):
                 data["conditionnements"] = json.loads(data["conditionnements"])
             except json.JSONDecodeError:
                 data["conditionnements"] = []
+        _lire_numeros_serie(data)
  
+        _sans_valeurs_vides(data, ("description", "code_barre", "date_peremption", "seuil_alerte",
+                                   "reference_fournisseur", "prix_achat"))
         errors = UpdateProduitSchema().validate(data)
         if errors:
-            return jsonify({"errors": errors}), 400
+            return _erreurs_validation(errors)
 
         return  update_produit_service(produit_id, data, image_file)
         
@@ -905,6 +982,41 @@ def update_produit(produit_id):
     except BadRequest as e:
         return jsonify({"message": str(e)}), 400
 
+
+
+# Mettre plusieurs articles à la corbeille (sélection par cases à cocher)
+@produit_bp.route("/produits/supprimer-plusieurs", methods=["POST"])
+@jwt_required()
+@role_required("admin", "manager")
+@permission_requise("produits.supprimer")
+def supprimer_plusieurs_produits():
+    """
+    Mettre plusieurs articles à la corbeille
+    ---
+    tags:
+      - Produits
+    parameters:
+      - in: body
+        name: body
+        schema:
+          type: object
+          properties:
+            ids:
+              type: array
+              items: {type: string}
+    responses:
+      200: {description: Articles mis à la corbeille}
+      400: {description: Sélection vide ou invalide}
+      404: {description: Un article n'existe pas ou n'est pas du magasin (rien n'est supprimé)}
+    """
+    from services.produit_service import supprimer_plusieurs_service
+    try:
+        magasin_id = inject_magasin_id({})["magasin_id"]
+    except Exception:
+        return jsonify({"error": "Aucun magasin n'est associé à cet utilisateur."}), 403
+    ids = (request.get_json(silent=True) or {}).get("ids")
+    result, status_code = supprimer_plusieurs_service(ids, magasin_id)
+    return jsonify(result), status_code
 
 
 # Supprimer un produit de la base de données
@@ -1040,7 +1152,7 @@ def get_produit_by_id(produit_id):
         return erreur
     produit = get_produit_by_id_service(produit_id)
     if not produit:
-        return jsonify({"message": "Produit non trouvé"}), 404
+        return jsonify({"message": "Article non trouvé"}), 404
     produit["_id"] = str(produit["_id"])
     produit["magasin_id"] = str(produit["magasin_id"])
     produit["categorie_id"] = str(produit["categorie_id"]) if produit.get("categorie_id") else None
@@ -1087,7 +1199,7 @@ def get_mouvements_stock(produit_id):
 
 # Fonctions statistiques
 """
-Retourne les produits les plus vendus par un livreur, classés par quantité totale 
+Retourne les articles les plus vendus par un livreur, classés par quantité totale 
 livrée (du plus vendu au moins vendu) 
 """
 @produit_bp.route("/produits/best/livreur/", methods=["GET"])
@@ -1287,6 +1399,43 @@ def get_best_product_total():
 
     
   
+@produit_bp.route("/produits/import/colonnes", methods=["GET"])
+@jwt_required()
+@role_required("admin", "manager")
+def colonnes_import_produits():
+    """
+    Colonnes du fichier Excel d'import des articles (aide de l'écran)
+    ---
+    tags:
+      - Produits
+    responses:
+      200:
+        description: Liste ordonnée des colonnes (en-tête exact, obligatoire, explication, exemple)
+    """
+    from services.import_files_services import colonnes_import
+    return jsonify(colonnes_import()), 200
+
+
+@produit_bp.route("/produits/import/modele", methods=["GET"])
+@jwt_required()
+@role_required("admin", "manager")
+def modele_import_produits():
+    """
+    Modèle Excel vide pour l'import des articles (en-têtes exacts + mode d'emploi)
+    ---
+    tags:
+      - Produits
+    produces:
+      - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    responses:
+      200:
+        description: Fichier modele_import_articles.xlsx
+    """
+    from services.import_files_services import modele_import
+    return send_file(modele_import(), as_attachment=True, download_name="modele_import_articles.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
 # Importer des produits depuis un fichier Excel
 @produit_bp.route("/produits/import", methods=["POST"])
 @jwt_required()
@@ -1319,7 +1468,10 @@ def import_produits():
         required: true
         description: >
           Fichier Excel à importer (`.xlsx`). 
-          Le fichier doit contenir les colonnes : **Nom**, **Description**, **Prix**, **Prix d'achat**, **Unité**, **Quantité**, **Catégorie**.
+          Première ligne = en-têtes (voir GET /produits/import/colonnes, ou le modèle
+          GET /produits/import/modele). Obligatoires : **Nom**, **Prix de vente**,
+          **Coût d'achat**, **Quantité**. Facultatives : Unité, Catégorie, Fournisseur,
+          Code-barre, Description, Seuil d'alerte, Date de péremption, Référence fournisseur.
 
     responses:
       200:
@@ -1357,7 +1509,7 @@ def import_produits():
         if not magasin_id:
             return jsonify({"error": "Magasin ID manquant"}), 400
 
-        result, status_code = import_produits_from_excel(fichier, magasin_id)
+        result, status_code = import_produits_from_excel(fichier, magasin_id, admin_id=get_jwt_identity())
         return jsonify(result), status_code
     except Exception as e:
         return jsonify({"error": f"Erreur lors de l'importation : {str(e)}"}), 500
@@ -1640,6 +1792,14 @@ def get_produit_by_barcode(barcode):
         return jsonify({"error": str(e)}), 401
         
     result, status_code = get_produit_by_barcode_service(barcode, magasin_id)
+    # Gérant : il vend depuis SON stock et ne voit pas les coûts d'achat.
+    from flask_jwt_extended import get_jwt
+    from utils.roles import is_logistics_role
+    if status_code == 200 and isinstance(result, dict) and is_logistics_role(get_jwt().get("role")):
+        from models.stock_livreur_model import StockLivreurModel
+        from routes.caisse_routes import _sans_couts
+        result = _sans_couts(result)
+        result["quantite"] = StockLivreurModel.get_produit_quantite(get_jwt_identity(), result["_id"])
     return jsonify(result), status_code
 
 

@@ -22,6 +22,18 @@ def _fixer_fuseau(fuseau):
     if fuseau and hasattr(time, "tzset"):
         os.environ["TZ"] = fuseau
         time.tzset()
+    elif fuseau:
+        # Windows n'a pas time.tzset() : le processus garde le fuseau de la
+        # machine. Il doit alors être réglé sur celui des magasins (Douala :
+        # « W. Central Africa Standard Time »), sinon les ventes faites près de
+        # minuit sont rangées le mauvais jour. On le signale au démarrage.
+        import logging
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        if datetime.now().astimezone().utcoffset() != datetime.now(ZoneInfo(fuseau)).utcoffset():
+            logging.getLogger(__name__).warning(
+                "Fuseau de la machine différent de APP_TIMEZONE=%s : réglez le fuseau de Windows "
+                "sur celui des magasins, sinon les rapports et la comptabilité seront décalés.", fuseau)
 
 
 def _verifier_secrets(app):
@@ -45,6 +57,10 @@ ROUTES_CAISSIER = (
     # Écran de vente partagé avec l'admin : choisir ou créer le client (les
     # autres routes /clients/ refusent le rôle caissier).
     "/clients/",
+    # Choix des unités vendues d'un article suivi par numéro de série (sans coût).
+    "/numeros-serie/disponibles/",
+    # Recherche globale de l'en-tête (limitée à son stock et à ses ventes).
+    "/recherche",
 )
 
 
@@ -126,6 +142,8 @@ def create_app(config=None):
     from routes.contact_routes import contact_bp
     from routes.assistant_routes import assistant_bp
     from routes.support_routes import support_bp
+    from routes.recherche_routes import recherche_bp
+    from routes.numeros_serie_routes import numeros_serie_bp
     
     
     app.register_blueprint(user_bp)
@@ -157,6 +175,8 @@ def create_app(config=None):
     app.register_blueprint(contact_bp)
     app.register_blueprint(assistant_bp)
     app.register_blueprint(support_bp)
+    app.register_blueprint(recherche_bp)
+    app.register_blueprint(numeros_serie_bp)
 
     # Un caissier n'accède qu'à sa caisse : liste blanche de routes, vérifiée
     # avant toute autre chose. Même une route qui n'aurait qu'un @jwt_required
@@ -177,6 +197,15 @@ def create_app(config=None):
         if role == "caissier" and not request.path.startswith(ROUTES_CAISSIER):
             return jsonify({"error": "Accès réservé : un caissier n'a accès qu'à sa caisse."}), 403
         return None
+
+    # Les réponses JSON de l'API changent à chaque opération (stock, ventes…) : ni le
+    # navigateur ni un proxy ne doivent les garder, sinon un article créé n'apparaît
+    # qu'après plusieurs actualisations.
+    @app.after_request
+    def _pas_de_cache_api(response):
+        if response.mimetype == "application/json" and "Cache-Control" not in response.headers:
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     # Envois programmés et relances automatiques de la messagerie clients.
     from services import messagerie_planification
@@ -235,6 +264,21 @@ def create_app(config=None):
     @app.errorhandler(HTTPException)
     def handle_http_exception(error):
         return jsonify({"error": error.description or str(error)}), error.code
+
+    # Deux opérations simultanées se sont bloquées (deadlock) ou un verrou a
+    # trop attendu : MySQL a annulé l'opération, rien n'est enregistré. Le
+    # client peut simplement réessayer.
+    from sqlalchemy.exc import OperationalError
+
+    @app.errorhandler(OperationalError)
+    def handle_operational_error(error):
+        code = getattr(getattr(error, "orig", None), "args", [None])[0]
+        if code in (1205, 1213):  # lock wait timeout, deadlock
+            app.logger.warning("Conflit de verrou MySQL (%s) sur %s", code, (getattr(error, "statement", None) or "")[:120])
+            return jsonify({"error": "Une autre opération était en cours sur les mêmes données. "
+                                     "Rien n'a été enregistré : veuillez réessayer."}), 503
+        app.logger.exception("Erreur de base de données")
+        return jsonify({"error": "La base de données est momentanément indisponible. Réessayez."}), 503
 
     # Gestion des erreurs MongoDB InvalidId
     @app.errorhandler(InvalidId)

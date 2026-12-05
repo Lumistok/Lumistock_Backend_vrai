@@ -27,6 +27,8 @@ from extensions import db
 from models.image_staff_model import ImageStaffModel
 from services.tva_service import decimales_devise
 from models.magasin_model import MAX_CAISSIERS_DEFAUT
+from utils.pays import devise_magasin
+from utils.heure import maintenant as heure_magasin, aujourdhui as jour_magasin, vers_local as _vers_local_magasin, vers_utc as _vers_utc_magasin
 
 # Nombre de périodes affichées par le graphique d'utilisation.
 GRANULARITES = {"jour": 7, "semaine": 8, "mois": 12, "annee": 5}
@@ -78,14 +80,12 @@ def _local(valeur):
     """Horodatage UTC (naïf, comme en base) -> heure locale naïve."""
     if not isinstance(valeur, datetime):
         return None
-    if valeur.tzinfo is None:
-        valeur = valeur.replace(tzinfo=timezone.utc)
-    return valeur.astimezone().replace(tzinfo=None)
+    return _vers_local_magasin(valeur)
 
 
 def _utc(local):
     """Heure locale naïve -> UTC naïve, pour filtrer en base."""
-    return local.astimezone(timezone.utc).replace(tzinfo=None)
+    return _vers_utc_magasin(local)
 
 
 def _iso(valeur):
@@ -112,11 +112,12 @@ def _vente_valide(livraison):
 def _ca_ht(livraison):
     """Montant HT net des produits. Les anciennes ventes sans ce champ sont
     reconstituées : total - TVA - dette ancienne."""
-    montant = _num(livraison.get("montant_produits"))
-    if montant:
-        return montant
+    if livraison.get("montant_produits") is not None:
+        # 0 est une vraie valeur (vente entièrement retournée) : ne pas
+        # retomber sur le total, qui contient les frais de retour retenus.
+        return _num(livraison.get("montant_produits"))
     return max(_num(livraison.get("montant_total")) - _num(livraison.get("montant_tva"))
-               - _num(livraison.get("dette_ancienne")), 0.0)
+               - _num(livraison.get("dette_ancienne")) - _num(livraison.get("frais_retour")), 0.0)
 
 
 def _articles(livraison):
@@ -133,7 +134,7 @@ def _ventes(debut_utc, fin_utc=None):
 
 
 def _devise(magasin):
-    return str(magasin.get("devise") or DEVISE_PAR_DEFAUT).upper()
+    return devise_magasin(magasin)
 
 
 def _statut_magasin(magasin):
@@ -181,7 +182,7 @@ def _periodes(granularite, page):
     """Les N périodes d'une page. Page 0 se termine par la période en cours,
     page -1 par celle d'avant le bloc, etc. (jamais de périodes futures)."""
     n = GRANULARITES[granularite]
-    derniere = _decaler(_debut_periode(date.today(), granularite), granularite, page * n)
+    derniere = _decaler(_debut_periode(jour_magasin(), granularite), granularite, page * n)
     premiere = _decaler(derniere, granularite, -(n - 1))
     periodes = []
     for i in range(n):
@@ -200,7 +201,7 @@ def get_stats_utilisation_globale(granularite="semaine", page=0):
 
     periodes = _periodes(granularite, page)
     precedentes = _periodes(granularite, page - 1)
-    aujourd_hui = date.today()
+    aujourd_hui = jour_magasin()
 
     debut_utc = _utc(datetime.combine(precedentes[0][1], time.min))
     fin_utc = _utc(datetime.combine(periodes[-1][2] + timedelta(days=1), time.min))
@@ -315,7 +316,7 @@ def get_utilisateurs_recents_connectes_service(limit=10):
 def get_top_magasin_par_chiffre_affaire(limit=5, jours=None):
     """Magasins classés par chiffre d'affaires HT (toutes périodes ou N jours)."""
     if jours:
-        debut = datetime.combine(date.today() - timedelta(days=int(jours) - 1), time.min)
+        debut = datetime.combine(jour_magasin() - timedelta(days=int(jours) - 1), time.min)
         ventes = _ventes(_utc(debut))
     else:
         ventes = _ventes(datetime(1970, 1, 1))
@@ -356,7 +357,7 @@ def get_top_magasin_par_chiffre_affaire(limit=5, jours=None):
 def _total_et_variation_hebdo(nom, filtre):
     """Total des fiches actives + évolution des créations : semaine en cours
     (lundi -> maintenant) contre la même durée de la semaine précédente."""
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     lundi = datetime.combine(maintenant.date() - timedelta(days=maintenant.weekday()), time.min)
     lundi_prec = lundi - timedelta(weeks=1)
     ecoule = maintenant - lundi
@@ -419,7 +420,7 @@ def get_vue_ensemble_plateforme(jours=30):
     if jours not in PERIODES_VUE_ENSEMBLE:
         raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
 
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     aujourd_hui = maintenant.date()
     debut = datetime.combine(aujourd_hui - timedelta(days=jours - 1), time.min)
     debut_prec = debut - timedelta(days=jours)

@@ -20,9 +20,12 @@ from dateutil.relativedelta import relativedelta
 
 from models.livraison_model import LivraisonModel
 from models.magasin_model import MagasinModel
+from models.client_model import est_nom_client_par_defaut
 from services import compta_service
 from services.rapport_service import _ventes_du_magasin, heure_locale
 from extensions import db
+from utils.heure import maintenant as heure_magasin
+from utils.pays import devise_magasin
 
 PERIODES = (7, 30, 90, 365)
 STATUTS_PAIEMENT = ("payé", "partiellement payé", "non payé")
@@ -103,14 +106,14 @@ def get_vue_ensemble_magasin(magasin_id, jours=30):
     if jours not in PERIODES:
         raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
 
-    maintenant = datetime.now()
+    maintenant = heure_magasin()
     aujourd_hui = maintenant.date()
     debut = datetime.combine(aujourd_hui - timedelta(days=jours - 1), time.min)
     p_debut = debut - timedelta(days=jours)
     p_fin = debut - timedelta(microseconds=1)
 
     magasin = MagasinModel.get_magasin_by_id(str(magasin_id)) or {}
-    devise = str(magasin.get("devise") or "XAF").upper()
+    devise = devise_magasin(magasin)
 
     # --- Finances : même calcul que la page Finance -----------------------------
     ctx = compta_service._Contexte(magasin_id, p_debut, maintenant)
@@ -146,10 +149,10 @@ def get_vue_ensemble_magasin(magasin_id, jours=30):
     for v in courantes:
         statut = v.get("statut_paiement")
         statuts[statut if statut in STATUTS_PAIEMENT else "non payé"] += 1
-        ht = _num(v.get("montant_produits")) or sum(_num(l.get("quantite")) * _num(l.get("prix")) for l in v.get("produits") or [])
+        ht = _num(v.get("montant_produits")) if v.get("montant_produits") is not None else sum(_num(l.get("quantite")) * _num(l.get("prix")) for l in v.get("produits") or [])
         for l in v.get("produits") or []:
             pid = str(l.get("produit_id"))
-            produits[pid]["nom"] = l.get("nom") or produits[pid]["nom"] or "Produit"
+            produits[pid]["nom"] = l.get("nom") or produits[pid]["nom"] or "Article"
             produits[pid]["quantite"] += _num(l.get("quantite"))
             produits[pid]["montant"] += _num(l.get("quantite")) * _num(l.get("prix"))
         if v.get("client_id"):
@@ -220,7 +223,7 @@ def get_vue_ensemble_magasin(magasin_id, jours=30):
         q = _num(prod.get("quantite"))
         valeur_stock += max(q, 0) * _num(prod.get("prix_achat"))
         seuil = prod.get("seuil_alerte")
-        item = {"id": str(prod["_id"]), "nom": prod.get("nom") or "Produit", "quantite": q,
+        item = {"id": str(prod["_id"]), "nom": prod.get("nom") or "Article", "quantite": q,
                 "seuil": seuil, "image": prod.get("image")}
         if q <= 0:
             # Un produit soldé épuisé ne se réapprovisionne pas : ce n'est pas une rupture.
@@ -249,7 +252,7 @@ def get_vue_ensemble_magasin(magasin_id, jours=30):
         return c.get("nom") or "Client supprimé"
 
     def est_client_par_defaut(cid):
-        return (infos_clients.get(cid) or {}).get("nom") == "Autres"
+        return est_nom_client_par_defaut((infos_clients.get(cid) or {}).get("nom"))
 
     recentes = sorted(toutes, key=lambda v: v.get("created_at") or datetime.min, reverse=True)[:6]
     infos_recentes = _clients([v.get("client_id") for v in recentes])

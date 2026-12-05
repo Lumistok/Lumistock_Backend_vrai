@@ -5,6 +5,15 @@ from bson.objectid import ObjectId
 from collections import defaultdict
 from datetime import date, timedelta
 from dateutil.relativedelta import relativedelta
+from utils.heure import maintenant as heure_magasin, aujourdhui as jour_magasin
+
+
+
+def _ca_ht(vente):
+    """Chiffre d'affaires HT d'une vente : articles après remises et retours,
+    sans TVA ni frais de retour (même règle que la page Finance)."""
+    from services.stats_staff_service import _ca_ht as ca
+    return ca(vente)
 
 
 def get_villes_livraison_livreur(livreur_id):
@@ -83,7 +92,7 @@ def get_chiffre_affaires_total_par_livreur(livreur_id):
     - Le chiffre d'affaires total du livreur (toutes périodes),
     - La variation du chiffre d'affaires de cette semaine par rapport à la précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
 
     # Semaine actuelle
     start_of_week = today - timedelta(days=today.weekday())  # Lundi
@@ -97,11 +106,11 @@ def get_chiffre_affaires_total_par_livreur(livreur_id):
 
     # Chiffre d'affaires de la semaine actuelle
     current_livraisons = LivraisonModel.get_livraisons_between_dates(start_date, end_date, livreur_id)
-    current_total = sum(l.get("montant_total", 0) for l in current_livraisons)
+    current_total = sum(_ca_ht(l) for l in current_livraisons)
 
     # Chiffre d'affaires de la semaine précédente
     previous_livraisons = LivraisonModel.get_livraisons_between_dates(previous_start, previous_end, livreur_id)
-    previous_total = sum(l.get("montant_total", 0) for l in previous_livraisons)
+    previous_total = sum(_ca_ht(l) for l in previous_livraisons)
 
     # Calcul de la variation
     if previous_total == 0:
@@ -111,7 +120,7 @@ def get_chiffre_affaires_total_par_livreur(livreur_id):
 
     # Chiffre d'affaires global (toutes périodes)
     all_livraisons = LivraisonModel.get_livraisons_by_livreur(livreur_id)
-    total = sum(l.get("montant_total", 0) for l in all_livraisons)
+    total = sum(_ca_ht(l) for l in all_livraisons)
 
     return {
         "valeur": round(total, 2),  # Chiffre d'affaires total toutes périodes
@@ -162,7 +171,7 @@ def get_revenus_par_periode_par_livreur(livreur_id, granularity='jour', page=0):
         revenus_par_periode[key] += montant
 
     # Construction des périodes cibles selon granularité et page
-    now = date.today()
+    now = jour_magasin()
     periodes = []
 
     if granularity == "jour":
@@ -281,7 +290,7 @@ def get_nombre_livraisons_total_par_livreur(livreur_id):
     - Le nombre total de livraisons effectuées (toutes périodes),
     - La variation par rapport à la semaine précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
 
     # Semaine actuelle
     # today.weekday() = 0  retourne le jour de la semaine (0 pour lundi à 6 pour dimanche).
@@ -327,7 +336,7 @@ def get_nombre_clients_uniques_par_livreur(livreur_id):
     - Le nombre total de livraisons effectuées,
     - La variation du nombre de clients uniques cette semaine par rapport à la précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
     start_of_week = today - timedelta(days=today.weekday())
     start_date = datetime(start_of_week.year, start_of_week.month, start_of_week.day)
     end_date = today
@@ -373,7 +382,7 @@ def get_nombre_produits_uniques_par_livreur(livreur_id):
     - La quantité totale de produits livrés (historique),
     - Et la variation sur les produits uniques par rapport à la semaine précédente.
     """
-    today = datetime.now()
+    today = heure_magasin()
     start_of_week = today - timedelta(days=today.weekday())
     start_date = datetime(start_of_week.year, start_of_week.month, start_of_week.day)
     end_date = today

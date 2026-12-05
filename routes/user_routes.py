@@ -378,6 +378,83 @@ def create_caissier_route():
     return jsonify(result), status
 
 
+# --------------------------------------------------------------------------- caissiers d'un gérant
+def _caissier_du_gerant(caissier_id):
+    """Caissier rattaché au gérant connecté, ou réponse 404."""
+    gerant_id = get_jwt_identity()
+    caissier = UserModel.get_user_by_id(caissier_id) if UserModel.id_valide(caissier_id) else None
+    if (not caissier or caissier.get("role") != "caissier"
+            or str(caissier.get("gerant_id") or "") != str(gerant_id)):
+        return None, (jsonify({"error": "Caissier introuvable."}), 404)
+    return caissier, None
+
+
+@user_bp.route('/gerant/caissiers', methods=['POST'])
+@jwt_required()
+@role_required("livreur")
+def create_caissier_gerant():
+    """
+    Le gérant crée un caissier pour SA boutique.
+    ---
+    tags:
+      - Utilisateurs
+    description: >
+      Le caissier vend le stock de la boutique du gérant (approvisionnée par
+      l'administrateur) ; le gérant suit ses ventes et ses caisses. Il reçoit un
+      lien d'invitation par email. La licence du magasin limite le nombre de caissiers.
+    responses:
+      201:
+        description: Caissier créé et invitation envoyée
+      400:
+        description: Données invalides ou limite de la licence atteinte
+    """
+    gerant = UserModel.get_user_by_id(get_jwt_identity()) or {}
+    if not gerant.get("magasin_id"):
+        return jsonify({"error": "Compte gérant introuvable."}), 404
+    data = request.get_json(silent=True) or {}
+    name = (data.get('name') or '').strip()
+    first_name = (data.get('first_name') or '').strip()
+    email = (data.get('email') or '').strip().lower()
+    if not name or not first_name or not email:
+        return jsonify({"error": "Le nom, le prénom et l'email sont requis."}), 400
+    profil, erreur = _profil_demande(data, "caissier")
+    if erreur:
+        return erreur
+    from services.user_service import create_caissier
+    result, status = create_caissier(name, first_name, email, str(gerant["magasin_id"]), profil.get("telephone"),
+                                     gerant_id=str(gerant["_id"]))
+    _enregistrer_profil(result, status, profil)
+    return jsonify(result), status
+
+
+@user_bp.route('/gerant/caissiers/<string:caissier_id>/actif', methods=['PUT'])
+@jwt_required()
+@role_required("livreur")
+def activer_caissier_gerant(caissier_id):
+    """
+    Le gérant active ou désactive un de SES caissiers (corps : {"actif": true|false}).
+    ---
+    tags:
+      - Utilisateurs
+    responses:
+      200:
+        description: Compte mis à jour
+      404:
+        description: Caissier introuvable (ou d'un autre gérant)
+    """
+    caissier, erreur = _caissier_du_gerant(caissier_id)
+    if erreur:
+        return erreur
+    actif = bool((request.get_json(silent=True) or {}).get("actif"))
+    if not actif:
+        from models.caisse_session_model import CaisseSessionModel
+        if CaisseSessionModel.session_ouverte(caissier["_id"]):
+            return jsonify({"error": "Ce caissier a une caisse ouverte : fermez-la avant de désactiver le compte."}), 400
+    from services.user_service import set_user_activation
+    result = set_user_activation(caissier_id, activate=actif)
+    return jsonify(result), result.get("status", 200)
+
+
 # Créer un manager
 @user_bp.route('/create_manager', methods=['POST'])
 @jwt_required()
@@ -492,6 +569,37 @@ def get_current_user():
 
 
 # Droits du compte connecté (pour adapter les écrans à ce que l'admin a choisi).
+# Champs que chacun peut changer sur SON compte (pas l'email de connexion, le rôle,
+# le magasin, l'activation, la boutique ni les notes internes : c'est l'équipe qui les gère).
+CHAMPS_MON_PROFIL = ("first_name", "name", "telephone", "sexe", "date_naissance", "fonction",
+                     "pays", "ville", "quartier", "adresse", "contact_urgence")
+
+
+@user_bp.route('/me', methods=['PUT'])
+@jwt_required()
+def update_me():
+    """
+    Modifier ses propres informations (tous les rôles : admin, manager, gérant, caissier).
+    ---
+    tags:
+      - Utilisateurs
+    description: >
+      Prénom, nom, téléphone, sexe, date de naissance, fonction, adresse et contact
+      d'urgence. Un champ vidé est retiré du compte.
+    responses:
+      200:
+        description: Profil mis à jour
+      400:
+        description: Champ refusé ou invalide
+    """
+    data = request.get_json(silent=True) or {}
+    refuses = sorted(set(data) - set(CHAMPS_MON_PROFIL))
+    if refuses:
+        return jsonify({"message": f"Champ(s) non modifiable(s) depuis votre profil : {', '.join(refuses)}."}), 400
+    from services.user_service import update_user_service
+    return _service_response(update_user_service(get_jwt_identity(), data=data))
+
+
 @user_bp.route('/me/permissions', methods=['GET'])
 @jwt_required()
 def get_my_permissions():

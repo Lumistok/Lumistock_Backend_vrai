@@ -1,4 +1,5 @@
 from flask import Blueprint, request, jsonify, send_file, current_app
+from database.backend import sans_transaction
 from schemas.client_schema import CreateClientSchema, UpdateClientSchema
 from utils.inject_magasin_id import inject_magasin_id
 from utils.decorators import role_required
@@ -27,6 +28,7 @@ from services.client_service import (
     restaurer_client_service,
     dette_client,
 )
+from utils.heure import maintenant as heure_magasin
 
 
 def _message_erreurs(errors):
@@ -36,6 +38,8 @@ def _message_erreurs(errors):
 from services.livraison_service import get_client_livraisons_service
 from services import compte_client_service
 from models.user_model import UserModel
+from models.client_model import est_nom_client_par_defaut
+from utils.dates import iso_utc
 
 
 client_bp = Blueprint("client", __name__, url_prefix="/clients")
@@ -357,11 +361,11 @@ def get_client(client_id):
     client["dette"] = dette_client(client_id, client["magasin_id"])
     # Fiche complète pour le détail : date ISO et auteur de la création.
     if hasattr(client.get("created_at"), "isoformat"):
-        client["created_at"] = client["created_at"].isoformat()
+        client["created_at"] = iso_utc(client["created_at"])
     auteur = UserModel.get_user_by_id(client["created_by"]) if client.get("created_by") else None
     client["created_by"] = str(client["created_by"]) if client.get("created_by") else None
     client["created_by_nom"] = f"{auteur.get('first_name', '')} {auteur.get('name', '')}".strip() if auteur else None
-    client["par_defaut"] = client.get("nom") == "Autres"
+    client["par_defaut"] = est_nom_client_par_defaut(client.get("nom"))
     return jsonify(client), 200
 
 
@@ -545,25 +549,88 @@ def ajouter_montant_caisse(client_id):
                                                          get_jwt_identity())
     return jsonify(result), status_code
 
+@client_bp.route("/<client_id>/retirer-caisse/code", methods=["POST"])
+@jwt_required()
+@role_required("admin", "manager")
+@permission_requise("clients.retirer_avance")
+def demander_code_retrait(client_id):
+    """
+    Étape 1 du retrait d'argent du compte d'un client : un code à 4 chiffres est
+    envoyé par email aux administrateurs du magasin (valable 10 minutes).
+    ---
+    tags:
+      - Clients
+    parameters:
+      - in: body
+        name: body
+        schema:
+          type: object
+          properties:
+            montant: {type: number, example: 5000}
+            mode_paiement: {type: string, example: cash}
+            motif: {type: string, description: "Facultatif"}
+    responses:
+      200:
+        description: Code envoyé (adresses masquées)
+      400:
+        description: Montant invalide ou solde insuffisant
+      502:
+        description: L'email n'a pas pu partir
+    """
+    from services.retrait_compte_service import ErreurRetrait, demander
+    client, erreur = _client_du_magasin(client_id)
+    if erreur:
+        return erreur
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify(demander(client, data.get("montant"), data.get("mode_paiement") or "cash", data.get("motif"),
+                                UserModel.get_user_by_id(get_jwt_identity()) or {"_id": get_jwt_identity()})), 200
+    except ErreurRetrait as e:
+        return jsonify({"error": e.message}), e.statut
+
+
 @client_bp.route("/<client_id>/retirer-caisse", methods=["POST"])
 @jwt_required()
 @role_required("admin", "manager")
 @permission_requise("clients.retirer_avance")
+# Hors transaction : un mauvais code (réponse 400) doit quand même compter
+# comme un essai. Le retrait lui-même est une seule écriture atomique.
+@sans_transaction
 def retirer_montant_caisse(client_id):
     """
-    Retirer un montant du compte (caisse) du client
+    Étape 2 : retire l'argent demandé à l'étape 1, avec le code reçu par l'administrateur.
+    ---
+    tags:
+      - Clients
+    parameters:
+      - in: body
+        name: body
+        schema:
+          type: object
+          properties:
+            code: {type: string, example: "0427"}
+    responses:
+      200:
+        description: Retrait effectué
+      400:
+        description: Code incorrect
+      409:
+        description: Aucune demande en cours, ou solde changé
+      410:
+        description: Code expiré
+      429:
+        description: Trop d'essais
     """
-    data = request.get_json(force=True)
-    montant = data.get("montant")
-    if montant is None:
-        return jsonify({"error": "Le champ 'montant' est requis"}), 400
-    _client, erreur = _client_du_magasin(client_id)
+    from services.retrait_compte_service import ErreurRetrait, confirmer
+    client, erreur = _client_du_magasin(client_id)
     if erreur:
         return erreur
-    result, status_code = retirer_montant_caisse_service(client_id, montant, data.get("mode_paiement") or "cash",
-                                                         get_jwt_identity())
-    return jsonify(result), status_code
-  
+    data = request.get_json(silent=True) or {}
+    try:
+        return jsonify(confirmer(client, data.get("code"), {"_id": get_jwt_identity()})), 200
+    except ErreurRetrait as e:
+        return jsonify({"error": e.message}), e.statut
+
 # Récupérer tous les clients d'un livreur avec le nombre de livraisons et le montant total
 
 @client_bp.route("/livreur/", methods=["GET"])
@@ -623,9 +690,13 @@ def recuperer_clients_livreur():
       500:
         description: Erreur serveur lors de la récupération
     """
+    # Même format que /clients/manager/ (écran partagé), limité aux clients du gérant.
+    from services.client_service import get_clients_magasins
     current_user_id = get_jwt_identity()
-    clients = get_clients_livreur(current_user_id)
-    return jsonify(clients), 200
+    gerant = UserModel.get_user_by_id(current_user_id) or {}
+    if not gerant.get("magasin_id"):
+        return jsonify(get_clients_livreur(current_user_id)), 200
+    return jsonify(get_clients_magasins(magasin_id=str(gerant["magasin_id"]), livreur_id=current_user_id)), 200
 
   
 
@@ -790,7 +861,7 @@ def export_clients_magasin_excel():
     user = UserModel.get_user_by_id(user_id)
         
     if user['role'] in ('livreur', 'gerant'):
-        clients = get_clients_livreur(user_id)
+        clients = get_clients_magasins(filters, magasin_id=str(user["magasin_id"]), livreur_id=user_id)
     else:
         clients = get_clients_magasins(filters)
 
@@ -800,7 +871,7 @@ def export_clients_magasin_excel():
     # généré deux fois et une copie restait sur le serveur à chaque export).
     buffer = export_clients_to_excel(clients)
     buffer.seek(0)
-    filename = f"clients_magasin_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    filename = f"clients_magasin_{heure_magasin().strftime('%Y%m%d_%H%M%S')}.xlsx"
 
     return send_file(
         buffer,
@@ -997,6 +1068,11 @@ def get_clients_debt_livreur():
         description: Erreur serveur lors de la récupération des données
     """
     livreur_id = get_jwt_identity()
+    gerant = UserModel.get_user_by_id(livreur_id) or {}
+    if gerant.get("magasin_id"):
+        # Même format que /debt/manager/ (écran partagé), limité aux ventes du gérant.
+        from services.client_service import get_clients_with_debt_by_magasin
+        return jsonify(get_clients_with_debt_by_magasin(str(gerant["magasin_id"]), livreur_id=livreur_id)), 200
     clients = get_clients_with_debt_by_livreur(livreur_id)
     return jsonify(clients), 200
 
@@ -1474,12 +1550,12 @@ def definir_dette_ouverture(client_id):
     Un montant de 0 supprime la dette (si rien n'a encore été réglé). Un gérant
     peut la saisir pour un client qui n'en a pas, pas la modifier ensuite.
     """
-    from services.client_service import NOM_CLIENT_PAR_DEFAUT
+    from models.client_model import est_nom_client_par_defaut
 
     client, erreur = _client_du_magasin(client_id)
     if erreur:
         return erreur
-    if client.get("nom") == NOM_CLIENT_PAR_DEFAUT:
+    if est_nom_client_par_defaut(client.get("nom")):
         return jsonify({"error": "Le client de passage ne peut pas avoir de dette."}), 400
     data = request.get_json(silent=True) or {}
     try:
@@ -1525,3 +1601,79 @@ def regler_client(client_id):
         "avance_creditee": avance,
         "compte": compte_client_service.situation_client(ClientModel.get_client_by_id(client_id), livreur_id),
     }), 200
+
+
+# --------------------------------------------------------------------------- exports Excel (en-tête de l'entreprise)
+def _contexte_export():
+    """(utilisateur, magasin, livreur_id du gérant ou None, nom de sa boutique ou None)."""
+    from models.magasin_model import MagasinModel
+    user = UserModel.get_user_by_id(get_jwt_identity()) or {}
+    magasin = MagasinModel.get_magasin_by_id(str(user.get("magasin_id"))) or {}
+    if not _est_gerant():
+        return user, magasin, None, None
+    b = user.get("boutique") if isinstance(user.get("boutique"), dict) else {}
+    nom = f"{user.get('first_name', '')} {user.get('name', '')}".strip()
+    return user, magasin, str(user["_id"]), b.get("nom") or user.get("nom_boutique") or f"Boutique de {nom}"
+
+
+def _envoyer_excel(flux, nom):
+    return send_file(flux, as_attachment=True, download_name=nom,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@client_bp.route("/export/excel", methods=["GET"])
+@jwt_required()
+@role_required("admin", "manager", "livreur")
+def exporter_clients_excel():
+    """
+    Liste des clients en Excel, avec l'en-tête de l'entreprise.
+    ---
+    tags:
+      - Clients
+    parameters:
+      - in: query
+        name: dettes
+        type: boolean
+        description: 1 = seulement les clients qui doivent de l'argent (du plus endetté au moins endetté).
+    responses:
+      200:
+        description: Fichier Excel (.xlsx)
+    """
+    from services.client_service import get_clients_magasins
+    from services.export_clients_service import excel_clients
+    user, magasin, livreur_id, boutique = _contexte_export()
+    if not user.get("magasin_id"):
+        return jsonify({"error": "Utilisateur non associé à un magasin."}), 403
+    dettes = request.args.get("dettes") in ("1", "true", "oui")
+    clients = get_clients_magasins(magasin_id=str(user["magasin_id"]), livreur_id=livreur_id)
+    flux = excel_clients(clients, magasin, dettes_seulement=dettes, boutique=boutique)
+    jour = heure_magasin().strftime("%Y-%m-%d")
+    return _envoyer_excel(flux, f"{'Clients_endettes' if dettes else 'Clients'}_{jour}.xlsx")
+
+
+@client_bp.route("/<client_id>/dettes/export/excel", methods=["GET"])
+@jwt_required()
+@role_required("admin", "manager", "livreur")
+def exporter_dettes_client_excel(client_id):
+    """
+    Relevé des dettes d'un client en Excel : dette d'avant Lumistock et chaque vente
+    impayée (articles, payé, reste, ancienneté). Un gérant ne voit que ses ventes.
+    ---
+    tags:
+      - Clients
+    responses:
+      200:
+        description: Fichier Excel (.xlsx)
+      404:
+        description: Client introuvable
+    """
+    import re
+    from services.export_clients_service import excel_dettes_client
+    client, erreur = _client_du_magasin(client_id)
+    if erreur:
+        return erreur
+    _, magasin, livreur_id, boutique = _contexte_export()
+    situation = compte_client_service.situation_client(client, livreur_id)
+    flux = excel_dettes_client(situation, client, magasin, boutique=boutique)
+    nom = re.sub(r"[^\w-]+", "-", (client.get("nom") or "client")).strip("-") or "client"
+    return _envoyer_excel(flux, f"Dettes_{nom}_{heure_magasin().strftime('%Y-%m-%d')}.xlsx")

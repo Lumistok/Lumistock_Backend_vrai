@@ -13,7 +13,7 @@ Catégories de clients, calculées à partir des ventes et du compte client :
 - ``acheteurs`` : ni dette ni avance ;
 - ``tous``      : tous les clients.
 
-Le client de passage (« Autres »), les clients supprimés et ceux qui ont
+Le client de passage (« Client divers »), les clients supprimés et ceux qui ont
 demandé à ne plus être contactés ne reçoivent jamais de message.
 
 Une campagne prépare d'abord la liste des destinataires (journal
@@ -26,16 +26,16 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
 
 from bson import ObjectId
 from flask import current_app
 
 from extensions import db
 from services import sms_service
-from services.client_service import NOM_CLIENT_PAR_DEFAUT, normaliser_telephone
+from services.client_service import est_nom_client_par_defaut, normaliser_telephone
 from services.tva_service import decimales_devise
+from utils.pays import devise_magasin
+from utils.heure import fuseau_du_magasin, maintenant as heure_magasin, vers_local as _vers_local_magasin
 
 SEGMENTS = {
     "debiteurs": {"libelle": "Clients qui doivent de l'argent",
@@ -53,7 +53,7 @@ VARIABLES = {
     "dette": "Reste à payer (ex. 15 000 FCFA)",
     "total_achats": "Montant total des achats non soldés",
     "deja_paye": "Montant déjà réglé sur ces achats",
-    "detail_achats": "Détail de chaque achat non soldé : date, produits, total, payé, reste (pour l'email)",
+    "detail_achats": "Détail de chaque achat non soldé : date, articles, total, payé, reste (pour l'email)",
     "detail_achats_court": "Résumé des achats non soldés, ex. « votre achat du 14/10/2026 (Riz x2) » (pour le SMS)",
     "detail_paiement": "Phrase complète : total, montant déjà réglé et reste à payer",
     "avance": "Solde versé sur le compte du client",
@@ -276,16 +276,14 @@ def _date_locale(valeur):
     """Date enregistrée en UTC -> heure locale du magasin (APP_TIMEZONE)."""
     if not isinstance(valeur, datetime):
         return None
-    if valeur.tzinfo is None:
-        valeur = valeur.replace(tzinfo=timezone.utc)
-    return valeur.astimezone().replace(tzinfo=None)
+    return _vers_local_magasin(valeur)
 
 
 def _achat(vente, total, paye):
     """Résumé d'une vente non soldée : date, produits, total, payé, reste."""
     produits = {}
     for ligne in vente.get("produits") or []:
-        nom = (ligne.get("nom") or "Produit").strip()
+        nom = (ligne.get("nom") or "Article").strip()
         produits[nom] = produits.get(nom, 0) + int(float(ligne.get("quantite", 0) or 0))
     return {
         "date": _date_locale(vente.get("date_commande") or vente.get("created_at")),
@@ -318,7 +316,7 @@ def situation_clients(magasin_id):
 
     clients = []
     for c in db.tables.clients.find({"magasin_id": mid, "deleted_at": {"$exists": False}}):
-        if (c.get("nom") or "").strip() == NOM_CLIENT_PAR_DEFAUT:
+        if est_nom_client_par_defaut(c.get("nom")):
             continue  # client de passage
         cid = str(c["_id"])
         non_soldes = sorted(achats.get(cid, []), key=lambda a: a["date"] or datetime.min)
@@ -443,7 +441,7 @@ def detail_paiement(client, devise):
 
 
 def variables_client(client, magasin):
-    devise = magasin.get("devise")
+    devise = devise_magasin(magasin)
     avance = float(client.get("avance", 0) or 0)
     return {
         "nom": _nom_affiche(client.get("nom")),
@@ -458,7 +456,7 @@ def variables_client(client, magasin):
                            "sur votre compte.") if avance > 0 else "",
         "magasin": magasin.get("denomination") or "",
         "telephone_magasin": _telephone_affiche(magasin.get("telephone")),
-        "date": datetime.now().strftime("%d/%m/%Y"),
+        "date": heure_magasin().strftime("%d/%m/%Y"),
     }
 
 
@@ -519,7 +517,7 @@ def _passe_filtres(client, filtres):
     jours = filtres.get("anciennete_minimum_jours")
     if jours:
         dates = [a["date"] for a in client.get("achats") or [] if a["date"]]
-        if not dates or min(dates) > datetime.now() - timedelta(days=jours):
+        if not dates or min(dates) > heure_magasin() - timedelta(days=jours):
             return False
     return True
 
@@ -737,18 +735,18 @@ def clients_d_une_campagne(magasin_id, campagne_id):
 
 
 def _envoyer_email(magasin, destinataire, sujet, texte):
-    from utils.email import _envoyer
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = sujet
-    msg["From"] = current_app.config["MAIL_SENDER"]
-    msg["To"] = destinataire
-    if magasin.get("email"):
-        msg["Reply-To"] = magasin["email"]  # les réponses vont au magasin
+    from utils.email import _envoyer, habiller, message_email
     corps_html = html.escape(texte).replace("\n", "<br>")
-    msg.attach(MIMEText(texte, "plain", "utf-8"))
-    msg.attach(MIMEText(
-        f'<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#0F172A">{corps_html}</div>',
-        "html", "utf-8"))
+    nom_magasin = html.escape(magasin.get("denomination") or magasin.get("nom") or "")
+    contenu = (
+        (f'<p style="margin:0 0 18px;font-size:13px;font-weight:bold;letter-spacing:1px;text-transform:uppercase;'
+         f'color:#3b0764">{nom_magasin}</p>' if nom_magasin else "")
+        + f'<p style="margin:0;font-size:16px;line-height:25px">{corps_html}</p>'
+        + '<p style="margin:28px 0 0;font-size:12px;color:#94a3b8">Message envoyé par '
+        + (nom_magasin or "votre magasin") + " avec Lumistock. Répondez à cet email pour écrire au magasin.</p>"
+    )
+    # Reply-To : les réponses du client vont au magasin, pas à Lumistock.
+    msg = message_email(sujet, destinataire, texte, habiller(contenu, sujet), reply_to=magasin.get("email"))
     ok = _envoyer(msg, destinataire)
     return ok, None, None if ok else "Le serveur email a refusé l'envoi."
 
@@ -805,7 +803,9 @@ def lancer_campagne(campagne_id):
     def travail():
         with app.app_context():
             try:
-                executer_campagne(campagne_id)
+                campagne = db.tables.campagnes_messages.find_one({"_id": ObjectId(str(campagne_id))}) or {}
+                with fuseau_du_magasin(campagne.get("magasin_id")):  # heure et pays du magasin
+                    executer_campagne(campagne_id)
             except Exception:
                 app.logger.exception("Campagne de messages %s interrompue", campagne_id)
 
@@ -914,7 +914,7 @@ def envoyer_test(magasin_id, segment, canal, destinataire):
     magasin = _magasin(magasin_id)
     exemple = variables_client({
         "nom": "Client Exemple", "dette": 30000, "total_achats": 50000, "deja_paye": 20000, "avance": 0,
-        "achats": [{"date": datetime.now(), "produits": [("Riz 25 kg", 2), ("Huile 5 L", 1)],
+        "achats": [{"date": heure_magasin(), "produits": [("Riz 25 kg", 2), ("Huile 5 L", 1)],
                     "dette_ancienne": 0, "total": 50000, "paye": 20000, "reste": 30000}],
     }, magasin)
     modele = params["modeles"][segment]

@@ -6,7 +6,6 @@ from bson import ObjectId
 from datetime import datetime
 from extensions import db
 from models.user_model import UserModel
-from models.magasin_model import MagasinModel
 from models.produit_model import ProduitModel
 from models.stock_livreur_model import StockLivreurModel
 from utils.jwt_token import generate_token
@@ -15,14 +14,16 @@ from utils.jwt_token import generate_token
 def setup_manager_and_livreur(app):
     with app.app_context():
         magasin_id = "662c0cbf6b5a4a1f25facc22"
-        # Magasin actif : sans lui, le contrôle des jetons (app.py) refuse la requête.
-        if not MagasinModel.get_collection().find_one({"_id": ObjectId(magasin_id)}):
-            MagasinModel.get_collection().insert_one({"_id": ObjectId(magasin_id), "nom": "Magasin test", "is_active": True})
+        # Le magasin doit exister et être actif, sinon la connexion est refusée (401).
+        if not db.tables.magasin.find_one({"_id": ObjectId(magasin_id)}):
+            db.tables.magasin.insert_one({"_id": ObjectId(magasin_id), "denomination": "Magasin test",
+                                          "is_active": True, "created_at": datetime.utcnow()})
         manager_id = UserModel.get_collection().insert_one({
             "name": "Manager",
             "first_name": "Test",
             "email": "manager@test.com",
             "role": "manager",
+            "is_active": True,
             "magasin_id": ObjectId(magasin_id),
             "created_at": datetime.utcnow()
         }).inserted_id
@@ -31,6 +32,7 @@ def setup_manager_and_livreur(app):
             "first_name": "Test",
             "email": "livreur@test.com",
             "role": "livreur",
+            "is_active": True,
             "magasin_id": ObjectId(magasin_id),
             "created_at": datetime.utcnow()
         }).inserted_id
@@ -41,8 +43,6 @@ def setup_manager_and_livreur(app):
             "magasin_id": ObjectId(magasin_id),
             "created_at": datetime.utcnow()
         }).inserted_id
-        # Comptes actifs, comme après une validation réelle.
-        db.tables.users.update_many({"magasin_id": ObjectId(magasin_id)}, {"$set": {"is_active": True}})
         yield {
             "manager_id": str(manager_id),
             "livreur_id": str(livreur_id),

@@ -1,0 +1,72 @@
+[
+  {
+    "produit_id": "6ad90c41ce4abad720f642c5",
+    "nom": "family",
+    "element": "produit",
+    "ancien": "\"èàà-àèç\"'à\"é",
+    "nouveau": "3700607934032"
+  },
+  {
+    "produit_id": "6ad91034ce4abad720f642c8",
+    "nom": "jus",
+    "element": "produit",
+    "ancien": "_(àààà(ç'_-ç",
+    "nouveau": "850000594869"
+  },
+  {
+    "produit_id": "6ad91122ce4abad720f642c9",
+    "nom": "eau",
+    "element": "produit",
+    "ancien": "_(àààà(ç'à&é",
+    "nouveau": "850000594012"
+  },
+  {
+    "produit_id": "6ada524b3f69bd92ff032e7d",
+    "nom": "jus naturel",
+    "element": "produit",
+    "ancien": "-çèéè--à&à\"&-",
+    "nouveau": "6972766010316"
+  },
+  {
+    "produit_id": "6adf31511ffe0a925f32c65f",
+    "nom": "supermont",
+    "element": "produit",
+    "ancien": "_(\"&'_àà\"ààé",
+    "nouveau": "853148003002"
+  },
+  {
+    "produit_id": "6adfa670e4f624025b11d950",
+    "nom": "pattes",
+    "element": "produit",
+    "ancien": "_çç__--_àç_\"é",
+    "nouveau": "8998866809832"
+  },
+  {
+    "produit_id": "6adfc9cebc05940bbabc04d0",
+    "nom": "livres",
+    "element": "produit",
+    "ancien": "çè_çç(-à&àçç_",
+    "nouveau": "9789956010998"
+  },
+  {
+    "produit_id": "6aee43b2f6a21bc6442e858c",
+    "nom": "family",
+    "element": "produit",
+    "ancien": "\"èàà-àèç\"'à\"é",
+    "nouveau": "3700607934032"
+  },
+  {
+    "produit_id": "6aefaa1662b7d979169fc364",
+    "nom": "livresy",
+    "element": "produit",
+    "ancien": "çè_çç(-'___éè",
+    "nouveau": "9789956488827"
+  },
+  {
+    "produit_id": "6b0de6439fcb67535df5de94",
+    "nom": "uhuuhj",
+    "element": "produit",
+    "ancien": "èààà614155",
+    "nouveau": "7000614155"
+  }
+]

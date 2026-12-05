@@ -20,6 +20,7 @@ from services.rapport_service import (
 )
 from utils.decorators import role_required
 from utils.inject_magasin_id import inject_magasin_id
+from utils.heure import maintenant as heure_magasin
 
 rapport_bp = Blueprint("rapport_routes", __name__, url_prefix="/rapports")
 
@@ -157,8 +158,8 @@ def stock_annuel():
     """
     def calcul():
         magasin_id, _ = _contexte()
-        annee = request.args.get("annee", type=int) or datetime.now().year
-        if not 2000 <= annee <= datetime.now().year + 1:
+        annee = request.args.get("annee", type=int) or heure_magasin().year
+        if not 2000 <= annee <= heure_magasin().year + 1:
             raise ValueError("Année invalide")
         filtres = {
             "categorie_id": _filtre_id("categorie_id"),

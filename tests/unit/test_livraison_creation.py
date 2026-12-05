@@ -49,13 +49,13 @@ def test_livraison_produit_inexistant(mock_get_by_id):
     }
     response, status = creer_livraison(data)
     assert status == 404
-    assert "Produit" in response["error"]
+    assert "Article" in response["error"]
 
 
 @patch("services.livraison_service.ProduitModel.get_by_id")
 @patch("services.livraison_service.StockLivreurModel.get_stock_livreur")
 @patch("services.livraison_service.LivraisonModel.create_livraison")
-@patch("services.livraison_service.StockLivreurModel.retirer_stock")
+@patch("services.livraison_service.StockLivreurModel.reserver", return_value=None)
 def test_livraison_succes(mock_retirer, mock_create, mock_get_stock, mock_get_produit):
     """
     Teste un scénario de livraison réussi.
@@ -141,7 +141,8 @@ def test_livraison_conditionnement_inexistant(monkeypatch, client, clear_db):
 @patch("services.livraison_service.ProduitModel.get_by_id")
 @patch("services.livraison_service.LivraisonModel.create_livraison")
 @patch("services.livraison_service.StockLivreurModel.get_stock_livreur")
-def test_livraison_succes_manager(mock_get_stock, mock_create, mock_get_produit):
+@patch("services.livraison_service.StockLivreurModel.reserver", return_value=None)
+def test_livraison_succes_manager(mock_reserver, mock_get_stock, mock_create, mock_get_produit):
     """
     Teste la création de livraison avec un livreur_id (si manager_id n'est pas supporté).
     """

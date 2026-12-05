@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from utils.heure import maintenant as heure_magasin
 
 def get_date_range_and_format(granularite, page):
     """
@@ -50,7 +51,7 @@ def generate_period_blocks(granularite, page):
     Retourne une liste de dictionnaires avec start, end, label, et le format à utiliser pour strftime.
     """
 
-    now = datetime.now()
+    now = heure_magasin()
     periods = []
 
     if granularite == "jour":

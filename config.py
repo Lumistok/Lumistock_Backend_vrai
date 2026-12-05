@@ -65,6 +65,8 @@ class Config:
     EMAIL_HOST = os.getenv("EMAIL_HOST")
     EMAIL_PORT = int(os.getenv("EMAIL_PORT", 587))
     EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True") == "True"
+    # SSL direct (port 465, ex. mail.kmerhosting.com) : prioritaire sur STARTTLS.
+    EMAIL_USE_SSL = parse_bool(os.getenv("EMAIL_USE_SSL"), False)
     EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER")
     EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")
     MAIL_SENDER = os.getenv("MAIL_SENDER")
@@ -75,6 +77,9 @@ class Config:
     # Adresse du frontend, utilisée dans les liens envoyés par email
     # (invitation, réinitialisation du mot de passe).
     FRONTEND_URL = os.getenv("FRONTEND_URL", "https://lumistock.ansedev.com")
+    # Site grand public (projet séparé ../site) : lien « Lumistock » du logo et
+    # du pied de page des emails. Vide : même adresse que FRONTEND_URL.
+    SITE_URL = os.getenv("SITE_URL", "")
 
     # Messagerie clients : SMS (Orange, Twilio, ou "console" = simulation).
     SMS_PROVIDER = os.getenv("SMS_PROVIDER", "")

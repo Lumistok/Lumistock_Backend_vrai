@@ -341,7 +341,9 @@ def get_insights():
         return jsonify({"error": "Utilisateur non associé à un magasin"}), 403
 
     forcer = request.args.get("forcer") in ("1", "true", "oui")
+    cache_seul = request.args.get("cache") in ("1", "true", "oui")
     try:
-        return jsonify(ai_service.get_business_insights(user, forcer=forcer)), 200
+        # ?cache=1 : dernière analyse déjà faite, ou null (aucun appel à l'IA).
+        return jsonify(ai_service.get_business_insights(user, forcer=forcer, cache_seul=cache_seul)), 200
     except (IANonConfiguree, IAErreur) as exc:
         return _reponse_erreur_ia(exc)

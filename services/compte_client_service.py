@@ -16,6 +16,8 @@ from bson import ObjectId
 from extensions import db
 from models.client_model import ClientModel
 from models.livraison_model import LivraisonModel
+from utils.dates import iso_utc
+from utils.heure import maintenant as heure_magasin
 
 MODES_REGLEMENT = ("cash", "om", "momo", "bancaire")
 
@@ -75,6 +77,21 @@ def restes_ouverture(magasin_id, cree_par=None):
     return restes
 
 
+def dettes_ouverture_datees(magasin_id, cree_par=None):
+    """{client_id: (reste dû, date ISO)} des dettes d'ouverture non soldées ;
+    la date est celle d'origine de la dette (sinon sa saisie)."""
+    query = {"magasin_id": ObjectId(str(magasin_id)), "deleted_at": {"$exists": False}}
+    resultat = {}
+    for d in _collection().find(query):
+        if cree_par and str(d.get("cree_par")) != str(cree_par):
+            continue
+        reste = reste_ouverture(d)
+        if reste > 0:
+            date = d.get("date_origine") or d.get("created_at")
+            resultat[str(d["client_id"])] = (reste, iso_utc(date) if isinstance(date, datetime) else None)
+    return resultat
+
+
 def serialiser_dette_ouverture(dette):
     if not dette:
         return None
@@ -86,8 +103,8 @@ def serialiser_dette_ouverture(dette):
         "date_origine": dette["date_origine"].isoformat() if isinstance(dette.get("date_origine"), datetime) else None,
         "note": dette.get("note") or "",
         "cree_par": str(dette.get("cree_par") or ""),
-        "created_at": dette["created_at"].isoformat() if isinstance(dette.get("created_at"), datetime) else None,
-        "paiements": [{**p, "date": p["date"].isoformat() if isinstance(p.get("date"), datetime) else p.get("date")}
+        "created_at": iso_utc(dette.get("created_at")) if isinstance(dette.get("created_at"), datetime) else None,
+        "paiements": [{**p, "date": iso_utc(p.get("date"))}
                       for p in dette.get("paiements") or []],
     }
 
@@ -109,7 +126,7 @@ def definir_dette_ouverture(client, montant, date_origine=None, note=None, par=N
     origine = _date(date_origine) if date_origine else None
     if date_origine and not origine:
         raise ErreurCompte("Date d'origine invalide.")
-    if origine and origine > datetime.now():
+    if origine and origine > heure_magasin():
         raise ErreurCompte("La date d'origine ne peut pas être dans le futur.")
 
     existante = dette_ouverture(client["_id"])
@@ -167,14 +184,29 @@ def situation_client(client, livreur_id=None):
     """Ce que le client doit (dette d'ouverture + ventes impayées) et son avance."""
     from services.rapport_service import facture as numero_facture
 
+    from models.user_model import UserModel
+
     dette = dette_ouverture(client["_id"])
-    ventes = []
+    ventes, vendeurs = [], {}
+    maintenant = datetime.utcnow()
     for l in ventes_impayees(client["_id"], client["magasin_id"], livreur_id):
         quand = l.get("date_livraison") or l.get("created_at")
+        # Vendeur : la caissière pour une vente de caisse d'un gérant, sinon le vendeur.
+        vid = str(l.get("caissier_id") or l.get("livreur_id") or l.get("manager_id") or "")
+        if vid and vid not in vendeurs:
+            u = UserModel.get_user_by_id(vid) or {}
+            vendeurs[vid] = f"{u.get('first_name', '')} {u.get('name', '')}".strip()
         ventes.append({
             "livraison_id": str(l["_id"]),
             "facture": numero_facture(l["_id"]),
-            "date": quand.isoformat() if isinstance(quand, datetime) else None,
+            "date": iso_utc(quand) if isinstance(quand, datetime) else None,
+            # Ancienneté de la dette (relances) et ce qui a été acheté.
+            "jours": (maintenant - quand).days if isinstance(quand, datetime) else None,
+            "articles": [{"nom": a.get("nom") or "Article", "quantite": _num(a.get("quantite")),
+                          "conditionnement": a.get("conditionnement_nom") if a.get("is_conditionne") else None,
+                          "facteur": int(_num(a.get("facteur")) or 1) if a.get("is_conditionne") else 1}
+                         for a in l.get("produits") or []],
+            "vendeur": vendeurs.get(vid) or None,
             "montant_total": round(_num(l.get("montant_total")), 2),
             "montant_paye": round(_num(l.get("montant_paye")), 2),
             "reste": round(_num(l.get("montant_total")) - _num(l.get("montant_paye")), 2),
