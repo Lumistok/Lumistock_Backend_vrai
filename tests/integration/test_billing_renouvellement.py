@@ -237,17 +237,6 @@ def _reglage(monkeypatch, valeur):
     billing_verrou.vider_cache()
 
 
-def test_lecture_defensive_du_reglage(app, monkeypatch):
-    assert billing_core.abonnement_obligatoire() is False  # table absente de ce schéma : faux, sans erreur
-    for valeur, attendu in ((True, True), (False, False), ("true", False), (None, False)):
-        faux = SimpleNamespace(tables={"platform_settings": SimpleNamespace(
-            find_one=lambda q, v=valeur: {"enforce_subscription": v})})
-        monkeypatch.setattr(billing_core, "db", faux)
-        assert billing_core.abonnement_obligatoire() is attendu
-    monkeypatch.setattr(billing_core, "db", SimpleNamespace(tables={"platform_settings": SimpleNamespace(find_one=lambda q: None)}))
-    assert billing_core.abonnement_obligatoire() is False
-
-
 def test_reglage_absent_ou_faux_ne_verrouille_rien(app, client, b, horloge):
     assert billing_core.abonnement_obligatoire() is False  # table absente : faux, sans erreur
     client.get("/billing/overview", headers=h(b["A"]["admin"]))

@@ -189,9 +189,10 @@ def _json_sur(valeur):
 
 
 def abonnement_obligatoire():
-    """Réglage staff ``enforce_subscription`` ; faux s'il n'existe pas (défaut)."""
+    """Réglage staff ``enforce_subscription`` ; faux s'il est absent ou illisible (défaut)."""
     try:
-        reglages = db.tables["platform_settings"].find_one({})
+        from services.platform_service import abonnement_obligatoire as lire
+
+        return bool(lire())
     except Exception:
         return False
-    return bool(reglages and reglages.get("enforce_subscription") is True)
