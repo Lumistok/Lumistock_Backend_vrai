@@ -17,7 +17,7 @@ from database.schema import metadata, migrations, tables
 
 
 EXPECTED_TABLES = [*tables, "schema_migrations"]
-MIGRATION_VERSION = "008_messages_contact"
+MIGRATION_VERSION = "009_audit_plateforme"
 
 
 def settings_from_config(config_class):
@@ -129,6 +129,7 @@ def migrate(config, create_database=True):
                         "dettes_ouverture": "customer debts recorded before Lumistock (dettes_ouverture)",
                         "deux_facteurs": "optional two-factor authentication (TOTP secret, recovery codes)",
                         "messages_contact": "public contact form messages handled by staff",
+                        "audit_plateforme": "audit log (audit_logs) and platform settings (platform_settings)",
                     },
                 ))
 

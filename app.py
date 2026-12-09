@@ -61,6 +61,8 @@ ROUTES_CAISSIER = (
     "/numeros-serie/disponibles/",
     # Recherche globale de l'en-tête (limitée à son stock et à ses ventes).
     "/recherche",
+    # État public de la plateforme (maintenance, annonce) : lu par toute session.
+    "/platform/",
 )
 
 
@@ -144,7 +146,8 @@ def create_app(config=None):
     from routes.support_routes import support_bp
     from routes.recherche_routes import recherche_bp
     from routes.numeros_serie_routes import numeros_serie_bp
-    
+    from routes.audit_routes import audit_bp
+    from routes.platform_routes import platform_bp
     
     app.register_blueprint(user_bp)
     app.register_blueprint(magasin_bp)
@@ -177,6 +180,17 @@ def create_app(config=None):
     app.register_blueprint(support_bp)
     app.register_blueprint(recherche_bp)
     app.register_blueprint(numeros_serie_bp)
+    app.register_blueprint(audit_bp)
+    app.register_blueprint(platform_bp)
+
+    # Maintenance : tout appel non staff répond 503 {code: "maintenance"} (la
+    # connexion, /platform/status et le webhook de paiement restent ouverts).
+    # Puis garde centrale des sessions « Se connecter en tant que » : les
+    # opérations qui engagent le titulaire du compte répondent 403
+    # {code: "impersonation_read_only"}.
+    from services import platform_service, impersonation_service
+    app.before_request(platform_service.garde_maintenance)
+    app.before_request(impersonation_service.garde_requete)
 
     # Un caissier n'accède qu'à sa caisse : liste blanche de routes, vérifiée
     # avant toute autre chose. Même une route qui n'aurait qu'un @jwt_required
@@ -249,6 +263,15 @@ def create_app(config=None):
             if magasin_id:
                 magasin = MagasinModel.get_magasin_by_id(str(magasin_id))
                 if not magasin or not magasin.get("is_active", False):
+                    return True
+            # Session « Se connecter en tant que » : elle dépend aussi du staff
+            # qui l'a ouverte. Staff désactivé, supprimé, ou sessions fermées
+            # (version de sécurité changée) : le jeton ne fonctionne plus.
+            imp_par = jwt_payload.get("imp_by")
+            if imp_par:
+                staff = UserModel.get_user_by_id(imp_par)
+                if (not staff or staff.get("role") != "staff" or not staff.get("is_active", False)
+                        or int(jwt_payload.get("imp_tv", -1)) != int(staff.get("token_version", 0) or 0)):
                     return True
         except Exception:
             # En cas d'identité ou de base invalide, refuser le jeton plutôt
