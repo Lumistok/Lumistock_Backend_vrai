@@ -181,7 +181,8 @@ def webhook_camerpay():
 @billing_bp.route("/invoices", methods=["GET"])
 @admin_du_magasin
 def liste_factures(utilisateur, magasin_id):
-    return jsonify({"items": [factures.vers_json(f) for f in factures.lister(magasin_id)]}), 200
+    liste = [factures.vers_json(f) for f in factures.lister(magasin_id)]
+    return jsonify({"invoices": liste, "items": liste}), 200
 
 
 @billing_bp.route("/invoices/<identifiant>", methods=["GET"])

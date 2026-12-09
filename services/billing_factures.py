@@ -107,17 +107,20 @@ def creer(magasin_id, genre, plan, periode, lignes, montant_micros, debut, fin, 
 def vers_json(facture):
     taux = facture.get("rate_micros")
     snapshot = facture.get("billing_snapshot") or {}
-    return {
+    donnees = {
         "id": str(facture["_id"]), "number": facture.get("invoice_number"), "kind": facture.get("kind"),
         "plan_code": facture.get("plan_code"), "plan_name": snapshot.get("plan_name"),
         "period": facture.get("period"), "status": facture.get("status"),
         "lines": [{**ligne} for ligne in facture.get("lines") or []],
         "amount_micros": int(facture.get("amount_micros") or 0), "amount_usd": usd(int(facture.get("amount_micros") or 0)),
         "amount_xaf": facture.get("amount_xaf"), "usd_to_xaf": taux / MICROS if taux else None,
+        "rate": taux / MICROS if taux else None,
         "issued_at": iso(facture.get("issued_at")), "period_start": iso(facture.get("period_start")),
         "period_end": iso(facture.get("period_end")),
         "billing": {k: snapshot.get(k, "") for k in ("nom_magasin", *CHAMPS_PROFIL)},
     }
+    donnees["billing_details"] = donnees["billing"]
+    return donnees
 
 
 def lister(magasin_id):

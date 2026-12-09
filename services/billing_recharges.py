@@ -31,7 +31,7 @@ PREFIXE_REF = "LUMISTOK-TOPUP-"
 MIN_USD_MICROS = 5 * MICROS
 MAX_USD_MICROS = 5000 * MICROS
 OUVERTS = ("initiating", "pending", "processing")
-TERMINES_FOURNISSEUR = ("failed", "cancelled", "refunded")
+TERMINES_FOURNISSEUR = ("failed", "cancelled", "refunded", "expired")
 VALIDITE_REUTILISATION = timedelta(hours=24)
 DELAI_INITIATION = timedelta(seconds=60)
 REF_RE = re.compile(r"^LUMISTOK-TOPUP-([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$")

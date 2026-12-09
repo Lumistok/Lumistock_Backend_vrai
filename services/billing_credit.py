@@ -74,8 +74,9 @@ def historique(magasin_id, page=1, limite=20):
                     key=lambda ligne: (ligne.get("created_at"), str(ligne["_id"])), reverse=True)
     debut = (page - 1) * limite
     solde_actuel = solde(magasin_id)
+    page_lignes = [ligne_json(ligne) for ligne in lignes[debut:debut + limite]]
     return {
         "balance_micros": solde_actuel, "balance_usd": usd(solde_actuel),
-        "items": [ligne_json(ligne) for ligne in lignes[debut:debut + limite]],
+        "ledger": page_lignes, "items": page_lignes,
         "page": page, "limit": limite, "total": len(lignes),
     }
