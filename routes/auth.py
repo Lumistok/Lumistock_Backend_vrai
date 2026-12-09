@@ -14,6 +14,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
 from schemas.auth_schema import LoginSchema, ResetPasswordSchema, ChangePasswordSchema
 from marshmallow import ValidationError
 from database import sans_transaction
+from services.impersonation_service import interdit_en_impersonation
 
 auth_bp = Blueprint('auth_bp', __name__)
 
@@ -129,6 +130,7 @@ def etat_2fa():
 
 @auth_bp.route('/2fa/initialiser', methods=['POST'])
 @jwt_required()
+@interdit_en_impersonation
 def initialiser_2fa():
     """Nouveau secret à scanner (QR code) ; rien n'est actif avant /2fa/activer."""
     from services import deux_facteurs_service
@@ -140,6 +142,7 @@ def initialiser_2fa():
 
 @auth_bp.route('/2fa/activer', methods=['POST'])
 @jwt_required()
+@interdit_en_impersonation
 def activer_2fa():
     """Body : {"code": "123456"}. Renvoie les codes de secours, une seule fois."""
     from services import deux_facteurs_service
@@ -170,6 +173,7 @@ def _confirmer_identite(data, avec_code):
 
 @auth_bp.route('/2fa/desactiver', methods=['POST'])
 @jwt_required()
+@interdit_en_impersonation
 def desactiver_2fa():
     """Body : {"password": "...", "code": "123456 ou code de secours"}."""
     from services import deux_facteurs_service
@@ -186,6 +190,7 @@ def desactiver_2fa():
 
 @auth_bp.route('/2fa/codes-secours', methods=['POST'])
 @jwt_required()
+@interdit_en_impersonation
 def regenerer_codes_2fa():
     """Body : {"password": "..."}. Nouveaux codes de secours (les anciens ne marchent plus)."""
     from services import deux_facteurs_service
@@ -265,6 +270,7 @@ def logout():
 
 @auth_bp.route('/logout_all', methods=['POST'])
 @jwt_required()
+@interdit_en_impersonation
 def logout_all():
     """
     Ferme toutes les sessions du compte, sur tous les appareils.
@@ -375,6 +381,7 @@ def reset_password(token):
 # modifier son mot de passe
 @auth_bp.route('/change_password', methods=['POST'])
 @jwt_required()
+@interdit_en_impersonation
 def change_password():
     """
     Modifier le mot de passe de l'utilisateur connecté.

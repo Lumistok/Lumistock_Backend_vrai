@@ -8,6 +8,20 @@ from models.magasin_model import MagasinModel, MAX_CAISSIERS_DEFAUT
 from flask import jsonify, current_app
 from utils.error_handler import handle_error
 from bson import ObjectId
+from services import audit_service as audit
+
+
+def _tracer_creation(role, user_id, email, magasin_id=None):
+    """Journal d'audit : création d'un compte (``staff.create`` pour un compte staff)."""
+    audit.enregistrer(None, "staff.create" if role == "staff" else "user.create", "utilisateur", user_id,
+                      magasin_id=magasin_id, details={"role": role, "email": email})
+
+
+def _tracer_etat_compte(user, active):
+    """Journal d'audit : activation ou désactivation d'un compte."""
+    audit.enregistrer(None, "user.activate" if active else "user.deactivate", "utilisateur", user["_id"],
+                      magasin_id=user.get("magasin_id"),
+                      details={"role": user.get("role"), "email": user.get("email")})
 
 
 # Aucun mot de passe n'est choisi par l'administrateur ni envoyé par email :
@@ -42,6 +56,7 @@ def create_staff_account(name, first_name, email):
         return handle_error("Un compte avec cet email existe déjà.", 400)
 
     user_id = UserModel.create_staff(name=name, first_name=first_name, email=email)
+    _tracer_creation("staff", user_id, email)
     envoye = envoyer_invitation(user_id)
 
     return jsonify({"message": message_invitation("staff", envoye),
@@ -64,6 +79,7 @@ def create_admin_account(name, first_name, email, magasin_id):
         return handle_error("Un compte avec cet email existe déjà.", 400)
 
     user_id = UserModel.create_admin(name=name, first_name=first_name, email=email, magasin_id=magasin_id)
+    _tracer_creation("admin", user_id, email, magasin_id)
     envoye = envoyer_invitation(user_id)
     return jsonify({"message": message_invitation("admin", envoye), "invitation_envoyee": envoye,
                     "user_id": str(user_id)}), 201
@@ -87,6 +103,7 @@ def activate_user_by_email(email):
             {"$set": {"is_active": True, "password": UserModel.mot_de_passe_inutilisable()},
              "$inc": {"token_version": 1}}
         )
+        _tracer_etat_compte(user, True)
         envoye = envoyer_invitation(str(user["_id"]))
         message = "Compte activé. Un lien d'invitation a été envoyé par email." if envoye else \
             "Compte activé, mais l'email d'invitation n'a pas pu être envoyé : renvoyez l'invitation."
@@ -171,6 +188,7 @@ def set_user_activation(user_id, activate=True):
             # Ferme immédiatement les sessions et les liens en cours du compte.
             changes["$inc"] = {"token_version": 1}
         UserModel.get_collection().update_one({"_id": ObjectId(user_id)}, changes)
+        _tracer_etat_compte(user, activate)
 
         status_text = "activé" if activate else "désactivé"
         return {"message": f"Compte {status_text} avec succès", "status": 200}
@@ -233,6 +251,7 @@ def create_livreur(name, first_name, email, magasin_id, nom_boutique=None):
             magasin_id=magasin_id,
             nom_boutique=nom_boutique
         )
+        _tracer_creation("gerant", user_id, email, magasin_id)
         envoye = envoyer_invitation(user_id)
         return {"message": message_invitation("gérant", envoye), "invitation_envoyee": envoye,
                 "user_id": str(user_id), "status": 201}
@@ -269,6 +288,7 @@ def create_caissier(name, first_name, email, magasin_id, telephone=None, gerant_
                                             magasin_id=magasin_id, telephone=telephone, gerant_id=gerant_id)
     except Exception as e:
         return {"error": f"Erreur lors de la création du compte caissier : {str(e)}"}, 500
+    _tracer_creation("caissier", user_id, email, magasin_id)
     envoye = envoyer_invitation(user_id)
     return {"message": message_invitation("caissier", envoye), "invitation_envoyee": envoye,
             "user_id": str(user_id)}, 201
@@ -288,6 +308,7 @@ def create_manager(name, first_name, email, magasin_id):
             return {"message": "Un compte avec cet email existe déjà.", "status": 400}
 
         user_id = UserModel.create_manager(name=name, first_name=first_name, email=email, magasin_id=magasin_id)
+        _tracer_creation("manager", user_id, email, magasin_id)
         envoye = envoyer_invitation(user_id)
         return {"message": message_invitation("manager", envoye), "invitation_envoyee": envoye,
                 "user_id": str(user_id), "status": 201}
@@ -370,6 +391,8 @@ def delete_user_service(user_id):
         # Suppression de l'utilisateur
         result = UserModel.delete_user(user_id)
         if result["status"] == 200:
+            audit.enregistrer(None, "user.delete", "utilisateur", user_id, magasin_id=user.get("magasin_id"),
+                              details={"role": user.get("role"), "email": user.get("email")})
             return {"message": result["message"], "status": 200}
         else:
             return {"message": result["message"], "status": result["status"]}

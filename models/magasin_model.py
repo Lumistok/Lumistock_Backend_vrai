@@ -213,9 +213,11 @@ class MagasinModel:
                 db.tables.chat_messages.delete_many(
                     {"conversation_id": {"$in": [*conversations, *(str(c) for c in conversations)]}})
 
-            # Toutes les tables qui portent un magasin_id (produits, ventes, users…).
+            # Toutes les tables qui portent un magasin_id (produits, ventes, users…),
+            # sauf le journal d'audit : il garde la trace de ce que le magasin a fait
+            # et de sa propre suppression.
             for nom, table in tables.items():
-                if nom != "magasin" and "magasin_id" in table.c:
+                if nom not in ("magasin", "audit_logs") and "magasin_id" in table.c:
                     db.tables[nom].delete_many(filtre)
 
             MagasinModel.get_collection().delete_one({"_id": oid})

@@ -68,8 +68,9 @@ class NouveauMagasinSchema(StoreProfileSchema):
 class CreateMagasinSchema(NouveauMagasinSchema):
     """Création par le staff : le magasin est actif et sa licence est choisie."""
     logo = fields.String(required=False)
-    nombre_manager = fields.Int(required=True, validate=validate.Range(min=1))
-    nombre_livreur = fields.Int(required=True, validate=validate.Range(min=1))
+    # Facultatifs : un champ absent prend la licence par défaut des réglages de la plateforme.
+    nombre_manager = fields.Int(required=False, validate=validate.Range(min=1))
+    nombre_livreur = fields.Int(required=False, validate=validate.Range(min=1))
     nombre_caissier = fields.Int(required=False, validate=validate.Range(min=0))
 
 

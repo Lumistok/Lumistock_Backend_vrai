@@ -6,6 +6,8 @@ from models.magasin_model import MagasinModel, MAX_CAISSIERS_DEFAUT
 from models.user_model import UserModel
 from utils.email import send_registration_pending_email
 from utils.uploads import save_image
+from services import audit_service as audit
+from services import platform_service
 
 from marshmallow.exceptions import ValidationError
 
@@ -108,18 +110,39 @@ def _preparer_nouveau_magasin(data):
     return magasin_data, admin_data
 
 
+def _licence_a_la_creation(data):
+    """Limites de licence d'un nouveau magasin : celles du formulaire, sinon la
+    licence par défaut des réglages de la plateforme."""
+    defaut = platform_service.licence_defaut()
+
+    def valeur(cle, cle_defaut):
+        brute = data.get(cle)
+        return defaut[cle_defaut] if brute is None or brute == "" else brute
+
+    return {
+        "nombre_manager": valeur("nombre_manager", "max_managers"),
+        "nombre_livreur": valeur("nombre_livreur", "max_livreurs"),
+        "nombre_caissier": valeur("nombre_caissier", "max_caissiers"),
+    }
+
+
+def _licence_pour_audit(licence_data):
+    return {"max_managers": int(licence_data["nombre_manager"]), "max_livreurs": int(licence_data["nombre_livreur"]),
+            "max_caissiers": int(licence_data["nombre_caissier"])}
+
+
 def create_magasin(data, logo_file=None):
     """Création par le staff : magasin actif, licence choisie, invitation de l'admin."""
     try:
         magasin_data, admin_data = _preparer_nouveau_magasin(data)
-        licence_data = {
-            "nombre_manager": data["nombre_manager"],
-            "nombre_livreur": data["nombre_livreur"],
-            "nombre_caissier": data.get("nombre_caissier", MAX_CAISSIERS_DEFAUT),
-        }
+        licence_data = _licence_a_la_creation(data)
         # Logo enregistré seulement une fois tout validé (sinon fichier orphelin).
         magasin_data["logo"] = _save_logo(logo_file)
         result = MagasinModel.create_magasin(magasin_data, licence_data, admin_data)
+        audit.enregistrer(None, "store.create", "magasin", result["magasin_id"], magasin_id=result["magasin_id"],
+                          details={"denomination": magasin_data["denomination"], "email": magasin_data["email"],
+                                   "licence": _licence_pour_audit(licence_data),
+                                   "admin_email": admin_data["email"]})
 
         # Aucun mot de passe par email : l'admin reçoit un lien d'invitation.
         from services.user_service import envoyer_invitation
@@ -142,15 +165,16 @@ def register_magasin_service(data, logo_file=None):
     """Inscription publique : magasin inactif, à valider par le staff."""
     try:
         magasin_data, admin_data = _preparer_nouveau_magasin(data)
-        # Licence d'essai : 2 managers, 2 gérants et 2 caissiers (le staff
-        # l'ajuste ensuite si besoin).
-        licence_data = {
-            "nombre_manager": 2,
-            "nombre_livreur": 2,
-            "nombre_caissier": MAX_CAISSIERS_DEFAUT,
-        }
+        # Licence de départ : celle que le staff a réglée pour les nouveaux
+        # magasins (par défaut 2 managers, 2 gérants et 2 caissiers) ; le staff
+        # l'ajuste ensuite si besoin.
+        licence_data = _licence_a_la_creation({})
         magasin_data["logo"] = _save_logo(logo_file)
         result = MagasinModel.create_magasin(magasin_data, licence_data, admin_data, is_active=False)
+        audit.enregistrer(None, "store.create", "magasin", result["magasin_id"], magasin_id=result["magasin_id"],
+                          details={"denomination": magasin_data["denomination"], "email": magasin_data["email"],
+                                   "source": "inscription_publique", "licence": _licence_pour_audit(licence_data),
+                                   "admin_email": admin_data["email"]})
 
         # Envoyer l'email de confirmation d'inscription (en attente)
         send_registration_pending_email(admin_data["email"], magasin_data["denomination"])
@@ -232,6 +256,8 @@ def toggle_magasin_status_service(magasin_id):
             {"_id": ObjectId(magasin_id)},
             {"$set": changes}
         )
+        audit.enregistrer(None, "store.activate" if new_status else "store.deactivate", "magasin", magasin_id,
+                          magasin_id=magasin_id, details={"denomination": magasin.get("denomination")})
 
         return {"message": message, "status": 200}
 
@@ -279,6 +305,9 @@ def delete_magasin_service(magasin_id):
     
     try:
         result = MagasinModel.delete_magasin(magasin_id)
+        if result["message"].startswith("Magasin archivé"):
+            audit.enregistrer(None, "store.archive", "magasin", magasin_id, magasin_id=magasin_id,
+                              details={"denomination": magasin.get("denomination")})
         return {"message": result["message"], "status": 200}
     except Exception as e:
         return {"message": f"Erreur lors de la suppression du magasin : {str(e)}", "status": 500}
@@ -290,12 +319,36 @@ def delete_magasin_definitively_service(magasin_id):
         return {"message": "ID de magasin invalide.", "status": 400}
 
     try:
+        # Le nom est lu avant : la fiche disparaît avec la suppression.
+        fiche = MagasinModel.get_collection().find_one({"_id": ObjectId(magasin_id)}) or {}
         result = MagasinModel.delete_magasin_definitively(magasin_id)
         if result["message"] == "Magasin archivé non trouvé.":
             return {"message": result["message"], "status": 404}
+        audit.enregistrer(None, "store.delete", "magasin", magasin_id, magasin_id=magasin_id,
+                          details={"denomination": fiche.get("denomination"), "email": fiche.get("email")})
         return {"message": result["message"], "status": 200}
     except Exception as e:
         return {"message": f"Erreur lors de la suppression définitive du magasin : {str(e)}", "status": 500}
+
+
+def _tracer_modification(magasin_id, avant, data):
+    """Journal d'audit : champs modifiés (avant/après) ; un changement de licence a son propre évènement."""
+    champs = {}
+    for cle, nouveau in data.items():
+        if cle == "licence":
+            continue
+        ancien = avant.get(cle)
+        if ancien == nouveau:
+            continue
+        # Le fichier du logo n'a pas de valeur lisible : on note seulement qu'il a changé.
+        champs[cle] = {"modifie": True} if cle == "logo" else {"avant": ancien, "apres": nouveau}
+    nom = avant.get("denomination")
+    if champs:
+        audit.enregistrer(None, "store.update", "magasin", magasin_id, magasin_id=magasin_id,
+                          details={"denomination": nom, "champs": champs})
+    if isinstance(data.get("licence"), dict) and data["licence"] != (avant.get("licence") or {}):
+        audit.enregistrer(None, "store.licence", "magasin", magasin_id, magasin_id=magasin_id,
+                          details={"denomination": nom, "avant": avant.get("licence") or {}, "apres": data["licence"]})
 
 
 # Mettre à jour un magasin
@@ -353,6 +406,7 @@ def update_magasin_service(magasin_id, data, user_role, logo_file=None):
 
     try:
         result = MagasinModel.update_magasin(magasin_id, data)
+        _tracer_modification(magasin_id, current_store, data)
         return {"message": result["message"], "status": 200}
     except Exception as e:
         return {"message": f"Erreur lors de la mise à jour du magasin : {str(e)}", "status": 500}

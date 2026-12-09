@@ -4,6 +4,8 @@ from utils.decorators import admin_required, staff_required
 from utils.decorators import permission_requise
 from utils.inject_magasin_id import inject_magasin_id
 from utils.decorators import role_required
+from services.impersonation_service import interdit_en_impersonation
+from services import audit_service as audit
 from models.user_model import UserModel
 # Imports are handled locally in route functions to avoid circular dependencies and ensure availability
 from bson.objectid import ObjectId
@@ -63,6 +65,7 @@ def _enregistrer_profil(reponse, statut, profil):
 @user_bp.route('/create_staff', methods=['POST'])
 @jwt_required()
 @staff_required
+@interdit_en_impersonation
 def create_staff():
     """
     Créer un compte staff
@@ -615,12 +618,16 @@ def get_my_permissions():
 @jwt_required()
 @role_required("admin", "staff", "manager")
 @permission_requise("equipe.gerer")
+@interdit_en_impersonation
 def reinitialiser_deux_facteurs(user_id):
     erreur = _verifier_acces_utilisateur(user_id, ecriture=True)
     if erreur:
         return erreur
     from services import deux_facteurs_service
     deux_facteurs_service.desactiver(user_id)
+    cible = UserModel.get_user_by_id(user_id) or {}
+    audit.enregistrer(None, "user.2fa_reset", "utilisateur", user_id, magasin_id=cible.get("magasin_id"),
+                      details={"email": cible.get("email"), "role": cible.get("role")})
     return jsonify({"message": "Double authentification désactivée pour ce compte. "
                                "La personne pourra la réactiver depuis ses paramètres."}), 200
 
@@ -734,6 +741,7 @@ def get_user_by_id(user_id):
 @jwt_required()
 @role_required("admin", "staff", "manager")
 @permission_requise("equipe.gerer")
+@interdit_en_impersonation
 def delete_user(user_id):
     """
     Supprimer un utilisateur par son ID.
@@ -799,6 +807,7 @@ def get_all_users():
 @jwt_required()
 @role_required("admin", "staff", "manager")
 @permission_requise("equipe.gerer")
+@interdit_en_impersonation
 def reset_password(user_id):
     """
     Réinitialiser le mot de passe d'un utilisateur.
@@ -836,6 +845,7 @@ def reset_password(user_id):
 @jwt_required()
 @role_required("admin", "staff", "manager")
 @permission_requise("equipe.gerer")
+@interdit_en_impersonation
 def renvoyer_invitation(user_id):
     """
     Renvoyer le lien d'invitation d'un compte

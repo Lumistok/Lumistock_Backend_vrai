@@ -94,6 +94,11 @@ def login_user(email, password):
     erreur, magasin = _controle_compte(user)
     if erreur:
         return erreur
+    # Maintenance : seul le staff ouvre une session (refus après vérification du mot de passe).
+    from services import platform_service
+    erreur = platform_service.refuser_si_maintenance(user)
+    if erreur:
+        return erreur
 
     # Double authentification activée : le mot de passe ne suffit pas, le
     # serveur demande le code de l'application (étape /auth/login/2fa).
@@ -189,6 +194,10 @@ def login_deux_facteurs(jeton, code):
         return _trop_de_tentatives(attente)
 
     erreur, magasin = _controle_compte(user)
+    if erreur:
+        return erreur
+    from services import platform_service
+    erreur = platform_service.refuser_si_maintenance(user)
     if erreur:
         return erreur
     if not deux_facteurs_service.verifier(user["_id"], code):
