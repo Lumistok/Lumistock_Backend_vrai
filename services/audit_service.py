@@ -135,8 +135,8 @@ def enregistrer(acteur=None, action=None, cible_type=None, cible_id=None, magasi
     """Ajoute une ligne au journal d'audit. Ne lève jamais d'erreur.
 
     :param acteur: document du compte, son identifiant, ou None : le compte de
-        la requête en cours (JWT vérifié), sinon « Système » (tâche de fond,
-        inscription publique…).
+        la requête en cours (JWT vérifié ; dans une session « Se connecter en
+        tant que », le staff), sinon « Système » (tâche de fond, inscription publique…).
     :param action: code pointé, par exemple ``store.update``.
     :param cible_type: nature de la cible (``magasin``, ``utilisateur``, ``plan``…).
     :param cible_id: identifiant de la cible.
@@ -148,11 +148,16 @@ def enregistrer(acteur=None, action=None, cible_type=None, cible_id=None, magasi
     try:
         if not action:
             return None
-        acteur_id, acteur_nom, acteur_role = _resoudre_acteur(acteur)
         contenu = _expurger(details) if details else {}
         imp = _imp_par()
-        if imp:
+        if imp and acteur is None:
+            # Action faite pendant une session « Se connecter en tant que » : l'acteur
+            # réel est le staff, le compte au nom duquel il agissait est noté en détail.
+            contenu = {**(contenu or {}), "en_tant_que": str(_utilisateur_de_la_requete())}
+            acteur = imp
+        elif imp:
             contenu = {**(contenu or {}), "impersonation_par": str(imp)}
+        acteur_id, acteur_nom, acteur_role = _resoudre_acteur(acteur)
         if len(str(contenu)) > LONGUEUR_MAX_DETAILS:
             contenu = {"tronque": True}
         document = {
@@ -282,7 +287,7 @@ def lister(page=1, limite=LIMITE_PAR_DEFAUT, **filtres):
             total_requete = total_requete.where(and_(*conditions))
         total = connexion.execute(total_requete).scalar() or 0
     items = _lire(table, conditions, limite, (page - 1) * limite)
-    return {"items": items, "total": total, "page": page, "limit": limite,
+    return {"items": items, "total": total, "page": page, "limit": limite, "per_page": limite, "per_page": limite,
             "pages": max(1, -(-total // limite))}
 
 
