@@ -22,7 +22,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 from models.categorie_model import CategorieModel
-from models.produit_model import ProduitModel
+from models.produit_model import ProduitModel, normaliser_code_barre
 from utils.noms import cle_nom, nettoyer_nom
 
 UNITE_PAR_DEFAUT = "pièce"
@@ -191,10 +191,16 @@ def import_produits_from_excel(fichier, magasin_id, admin_id=None):
     if df.empty:
         return {"error": "Le fichier ne contient aucun article sous la ligne des en-têtes."}, 400
 
-    noms_existants = {cle_nom(p.get("nom")) for p in ProduitModel.get_collection().find(
-        {"magasin_id": ObjectId(str(magasin_id))}, {"nom": 1})}
+    # Un article mis à la corbeille n'est plus « présent » : le réimporter le reprend.
+    noms_existants, corbeille = set(), {}
+    for produit in ProduitModel.get_collection().find({"magasin_id": ObjectId(str(magasin_id))}):
+        cle = cle_nom(produit.get("nom"))
+        if not produit.get("deleted_at"):
+            noms_existants.add(cle)
+        elif cle not in corbeille or produit["deleted_at"] > corbeille[cle]["deleted_at"]:
+            corbeille[cle] = produit
     codes_fichier = set()
-    crees, ignores, erreurs = [], [], []
+    crees, ignores, erreurs, restaures = [], [], [], []
     fournisseurs = {}
 
     for index, brute in df.iterrows():
@@ -224,17 +230,23 @@ def import_produits_from_excel(fichier, magasin_id, admin_id=None):
                                     or CategorieModel.create_if_not_exists(donnees["categorie"], magasin_id))
         if donnees.get("fournisseur"):
             data["fournisseur_id"] = _fournisseur(donnees["fournisseur"], magasin_id, fournisseurs)
-        try:
-            ProduitModel.create_produit(data)
-        except ValueError as err:
-            erreurs.append(f"Ligne {ligne} : {err}.")
-            continue
+        if cle in corbeille:
+            _reprendre_de_la_corbeille(corbeille.pop(cle), data, admin_id)
+            restaures.append(donnees["nom"])
+        else:
+            try:
+                ProduitModel.create_produit(data)
+            except ValueError as err:
+                erreurs.append(f"Ligne {ligne} : {err}.")
+                continue
         noms_existants.add(cle)
         if code:
             codes_fichier.add(code)
         crees.append(donnees["nom"])
 
     morceaux = [f"{len(crees)} article(s) importé(s)"]
+    if restaures:
+        morceaux[0] += f" (dont {len(restaures)} repris de la corbeille)"
     if ignores:
         morceaux.append(f"{len(ignores)} déjà présent(s) ignoré(s)")
     if erreurs:
@@ -243,9 +255,53 @@ def import_produits_from_excel(fichier, magasin_id, admin_id=None):
         "message": ", ".join(morceaux) + ".",
         "produits_crees": crees,
         "produits_ignores": ignores,
+        "produits_restaures": restaures,
         "erreurs": erreurs,
         "colonnes_ignorees": inconnues,
     }, 201 if crees else (200 if ignores and not erreurs else 400)
+
+
+def _reprendre_de_la_corbeille(produit, data, admin_id=None):
+    """Sort de la corbeille l'article du même nom, avec les valeurs du fichier.
+
+    La fiche reste la même (image, conditionnements, historique des ventes). Le
+    stock et le coût d'achat deviennent ceux du fichier, sauf pour un article suivi
+    par numéro de série : son stock correspond à ses numéros.
+    """
+    from models.stock_livreur_model import StockLivreurModel
+
+    changements = {cle: data[cle] for cle in (
+        "nom", "prix", "unite", "description", "code_barre", "seuil_alerte", "date_peremption",
+        "reference_fournisseur") if cle in data}
+    changements["code_barre"] = normaliser_code_barre(changements.get("code_barre") or produit.get("code_barre"))
+    # L'ancien code a pu être donné à un autre article pendant qu'il était à la corbeille.
+    if changements["code_barre"] and ProduitModel.code_barre_existe(produit["magasin_id"], changements["code_barre"]):
+        changements["code_barre"] = None
+    for cle in ("categorie_id", "fournisseur_id"):
+        if data.get(cle):
+            changements[cle] = ObjectId(str(data[cle]))
+
+    ancienne_quantite = int(produit.get("quantite") or 0)
+    quantite = ancienne_quantite if produit.get("suivi_serie") else data["quantite"]
+    if not produit.get("suivi_serie"):
+        cout = float(data.get("prix_achat") or 0)
+        chez_gerants = sum(int(s.get("quantite") or 0) for s in StockLivreurModel.get_collection().find(
+            {"produit_id": produit["_id"]}))
+        changements.update({
+            "quantite": quantite, "quantite_initiale": quantite,
+            "etat": "en stock" if quantite > 0 else "en rupture",
+            "prix_achat": cout, "dernier_prix_achat": cout,
+            "lots": ProduitModel._lots_initiaux(quantite + chez_gerants, cout, "réimport"),
+        })
+    changements["updated_at"] = datetime.utcnow()
+
+    ProduitModel.get_collection().update_one({"_id": produit["_id"]}, {"$set": changements})
+    ProduitModel.get_collection().update_one({"_id": produit["_id"]}, {"$unset": {"deleted_at": ""}})
+    if quantite != ancienne_quantite:
+        ProduitModel.ajouter_mouvement_stock(produit["_id"], {
+            "type": "modification_produit", "quantite": quantite - ancienne_quantite,
+            "acteur": {"admin_id": admin_id},
+        })
 
 
 def _fournisseur(nom, magasin_id, cache):
@@ -293,6 +349,7 @@ def modele_import():
     aide.append([])
     aide.append(["Remplissez la feuille « Articles » : une ligne par article, sans modifier la première ligne."])
     aide.append(["Un article dont le nom existe déjà dans le magasin est ignoré (pas de doublon)."])
+    aide.append(["Un article du même nom resté à la corbeille est repris avec les valeurs du fichier."])
     aide.column_dimensions["C"].width = 60
     aide.column_dimensions["D"].width = 22
 
