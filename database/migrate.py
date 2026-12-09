@@ -13,11 +13,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateColumn
 
 from database.backend import database_url
+from database.codec import to_row
 from database.schema import metadata, migrations, tables
+from database.schema_billing import PLANS_PAR_DEFAUT, id_plan
 
 
 EXPECTED_TABLES = [*tables, "schema_migrations"]
-MIGRATION_VERSION = "009_audit_plateforme"
+MIGRATION_VERSION = "010_facturation_abonnements"
 
 
 def settings_from_config(config_class):
@@ -60,6 +62,17 @@ def ensure_mysql_database(url):
             ))
     finally:
         engine.dispose()
+
+
+def semer_plans(connection):
+    """Insère les plans de départ absents (jamais de modification : le staff les édite)."""
+    plans = tables["plans"]
+    maintenant = datetime.utcnow()
+    for plan in PLANS_PAR_DEFAUT:
+        existe = connection.execute(select(plans.c._id).where(plans.c.code == plan["code"])).first()
+        if not existe:
+            connection.execute(plans.insert().values(**to_row(
+                plans, {**plan, "_id": id_plan(plan["code"]), "created_at": maintenant, "updated_at": maintenant})))
 
 
 def migrate(config, create_database=True):
@@ -113,6 +126,8 @@ def migrate(config, create_database=True):
                  "telephone": "00000000", "email": "autres@lumistock.com"},
             )
 
+            semer_plans(connection)
+
             already_applied = connection.execute(
                 select(migrations.c.version).where(migrations.c.version == MIGRATION_VERSION)
             ).first()
@@ -130,6 +145,7 @@ def migrate(config, create_database=True):
                         "deux_facteurs": "optional two-factor authentication (TOTP secret, recovery codes)",
                         "messages_contact": "public contact form messages handled by staff",
                         "audit_plateforme": "audit log (audit_logs) and platform settings (platform_settings)",
+                        "facturation": "plans, subscriptions, credit ledger, CamerPay top-ups, invoices",
                     },
                 ))
 

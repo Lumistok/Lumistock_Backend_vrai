@@ -7,7 +7,7 @@ References are indexed, without cascading deletion of historical sale records.
 """
 
 from sqlalchemy import (
-    MetaData, Table, Column, String, Text, Integer, Boolean, DateTime,
+    MetaData, Table, Column, String, Text, Integer, BigInteger, Boolean, DateTime,
     Numeric, JSON, Index, UniqueConstraint,
 )
 from sqlalchemy.dialects.mysql import DATETIME, LONGTEXT
@@ -133,9 +133,24 @@ INDEX_FIELDS = {"email", "role", "country_code", "code_barre", "deleted_at", "cr
                 "numero_serie", "action"}
 
 
+# Facturation (abonnements, crédit, recharges, factures) : tables et types dans
+# database/schema_billing.py ; ils rejoignent ici les ensembles ci-dessus.
+from database import schema_billing as _billing  # noqa: E402
+
+FIELDS.update(_billing.BILLING_FIELDS)
+JSON_FIELDS |= _billing.JSON_FIELDS
+BOOL_FIELDS |= _billing.BOOL_FIELDS
+INT_FIELDS |= _billing.INT_FIELDS
+DATE_FIELDS |= _billing.DATE_FIELDS
+INDEX_FIELDS |= _billing.INDEX_FIELDS
+
+
 def field_type(name):
     if name.endswith("_id") or name == "created_by":
         return String(24)
+    # Montants en micros de dollar : 64 bits (5 000 USD = 5 milliards de micros).
+    if name.endswith("_micros") or name in _billing.BIGINT_FIELDS:
+        return BigInteger()
     if name in JSON_FIELDS:
         return JSON()
     if name in BOOL_FIELDS:
@@ -166,6 +181,8 @@ for name, fields in FIELDS.items():
     tables[name] = table
 
 UniqueConstraint(tables["stocks_livreur"].c.livreur_id, tables["stocks_livreur"].c.produit_id, name="uq_stock_livreur_produit")
+for _table, _colonne in _billing.UNIQUES:
+    UniqueConstraint(tables[_table].c[_colonne], name=f"uq_{_table}_{_colonne}")
 
 migrations = Table(
     "schema_migrations", metadata,

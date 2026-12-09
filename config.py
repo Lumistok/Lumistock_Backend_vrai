@@ -97,6 +97,19 @@ class Config:
     # SMS maximum par magasin et par mois (0 = illimité) : maîtrise des coûts.
     SMS_QUOTA_MENSUEL = int(os.getenv("SMS_QUOTA_MENSUEL", "0") or 0)
 
+    # Facturation Lumistok : abonnements payés avec le crédit du magasin, recharges CamerPay.
+    # Jamais de valeur réelle dans le dépôt : ces trois variables se définissent sur le serveur.
+    CAMERPAY_API_BASE_URL = os.getenv("CAMERPAY_API_BASE_URL", "https://camerpay.biz")
+    CAMERPAY_API_TOKEN = os.getenv("CAMERPAY_API_TOKEN", "")
+    CAMERPAY_WEBHOOK_SECRET = os.getenv("CAMERPAY_WEBHOOK_SECRET", "")
+    # Taux USD -> XAF en direct (cache de 5 minutes, délai de 3 secondes).
+    FX_RATES_URL = os.getenv("FX_RATES_URL", "https://open.er-api.com/v6/latest/USD")
+    # Adresse publique de l'API (rappel CamerPay) ; vide : celle de la requête.
+    API_PUBLIC_URL = os.getenv("API_PUBLIC_URL", "")
+    # Tâche horaire de renouvellement des abonnements. À désactiver si
+    # `flask billing-renouveler` est lancé par cron.
+    BILLING_PLANIFICATEUR = parse_bool(os.getenv("BILLING_PLANIFICATEUR"), True)
+
     # Nombre de proxys de confiance devant l'application (1 derrière nginx).
     TRUSTED_PROXIES = int(os.getenv("TRUSTED_PROXIES", "0") or 0)
 
