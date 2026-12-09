@@ -148,6 +148,9 @@ def create_app(config=None):
     from routes.numeros_serie_routes import numeros_serie_bp
     from routes.audit_routes import audit_bp
     from routes.platform_routes import platform_bp
+    from routes.billing_routes import billing_bp
+    from routes.staff_billing_routes import staff_billing_bp
+    
     
     app.register_blueprint(user_bp)
     app.register_blueprint(magasin_bp)
@@ -191,6 +194,9 @@ def create_app(config=None):
     from services import platform_service, impersonation_service
     app.before_request(platform_service.garde_maintenance)
     app.before_request(impersonation_service.garde_requete)
+    # Facturation : abonnements, crédit, recharges CamerPay (admin) et outils staff.
+    app.register_blueprint(billing_bp)
+    app.register_blueprint(staff_billing_bp)
 
     # Un caissier n'accède qu'à sa caisse : liste blanche de routes, vérifiée
     # avant toute autre chose. Même une route qui n'aurait qu'un @jwt_required
@@ -232,6 +238,24 @@ def create_app(config=None):
 
     if app.config.get("MESSAGERIE_PLANIFICATEUR") and not app.config.get("TESTING"):
         messagerie_planification.demarrer_planificateur(app)
+
+    # Facturation : plans de départ, tâche horaire de renouvellement et commande CLI.
+    from services import billing_plans, billing_renouvellement, billing_verrou
+
+    billing_plans.initialiser(app)
+
+    @app.cli.command("billing-renouveler")
+    def billing_renouveler():
+        """Exécute une fois les renouvellements, rappels et expirations dus
+        (à appeler par cron si le planificateur intégré est désactivé)."""
+        import json
+        print(json.dumps(billing_renouvellement.tick(), default=str))
+
+    if app.config.get("BILLING_PLANIFICATEUR") and not app.config.get("TESTING"):
+        billing_renouvellement.demarrer_planificateur(app)
+
+    # Réglage staff « enforce_subscription » (faux par défaut) : lecture seule des magasins expirés.
+    app.before_request(billing_verrou.controler)
 
     
     
