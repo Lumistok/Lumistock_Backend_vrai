@@ -89,3 +89,31 @@ def test_export_se_reimporte_dans_un_autre_magasin(client, magasins):
                     content_type="multipart/form-data")
     assert r.status_code == 201, r.get_json()
     assert r.get_json()["produits_crees"] == ["Riz"] and r.get_json()["colonnes_ignorees"] == []
+
+
+def test_reimport_apres_suppression_de_tous_les_articles(client, magasins):
+    h = _headers(magasins["A"]["admin"], "admin")
+    lignes = [{"Nom": "Robe", "Prix de vente": 100, "Coût d'achat": 60, "Quantité": 5, "Code-barre": "900"},
+              {"Nom": "Sac", "Prix de vente": 50, "Coût d'achat": 20, "Quantité": 2, "Code-barre": None}]
+    assert _importer(client, h, lignes).status_code == 201
+    with client.application.app_context():
+        ids = {p["nom"]: p["_id"] for p in db.tables.produits.find({})}
+    r = client.post("/produits/supprimer-plusieurs", json={"ids": [str(i) for i in ids.values()]}, headers=h)
+    assert r.status_code == 200, r.get_json()
+
+    lignes[0].update({"Prix de vente": 120, "Coût d'achat": 70, "Quantité": 8})
+    r = _importer(client, h, lignes)
+    d = r.get_json()
+    assert r.status_code == 201, d
+    assert d["produits_restaures"] == ["Robe", "Sac"] and d["produits_ignores"] == [] and d["erreurs"] == []
+    with client.application.app_context():
+        produits = list(db.tables.produits.find({}))
+    robe = next(p for p in produits if p["nom"] == "Robe")
+    # Même fiche (pas de doublon), sortie de la corbeille, valeurs du fichier.
+    assert len(produits) == 2 and robe["_id"] == ids["Robe"] and not robe.get("deleted_at")
+    assert robe["prix"] == 120 and robe["quantite"] == 8 and robe["prix_achat"] == 70
+    assert robe["code_barre"] == "900"
+    assert sum(lot["quantite_restante"] for lot in robe["lots"]) == 8
+    # Un second import ne crée rien de plus.
+    assert _importer(client, h, lignes).get_json()["produits_ignores"] == ["Robe", "Sac"]
+
