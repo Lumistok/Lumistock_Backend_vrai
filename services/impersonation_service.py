@@ -95,7 +95,6 @@ def demarrer(staff, user_id):
         "id": identite,
         "name": cible.get("name"),
         "nom": cible.get("name"),
-        "nom": cible.get("name"),
         "first_name": cible.get("first_name"),
         "magasin_id": str(magasin["_id"]),
         "denomination_magasin": magasin.get("denomination"),
