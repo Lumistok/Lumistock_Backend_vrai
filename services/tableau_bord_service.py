@@ -30,7 +30,7 @@ from models.client_model import est_nom_client_par_defaut
 from services import compta_service
 from services.rapport_service import _norm, _ventes_du_magasin, famille_mouvement, heure_locale
 from services.stats_admin_service import (
-    PERIODES, _debut_periode, _granularite, _suivante, _variation,
+    MESSAGE_PERIODE, PERIODES, _cle_intervalle, _granularite, _intervalles, _suivante, _variation,
 )
 from utils.heure import maintenant as heure_magasin
 from utils.pays import devise_magasin
@@ -58,7 +58,7 @@ class _Periode:
     def __init__(self, jours):
         jours = int(jours)
         if jours not in PERIODES:
-            raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
+            raise ValueError(MESSAGE_PERIODE)
         self.jours = jours
         self.maintenant = heure_magasin()
         self.aujourd_hui = self.maintenant.date()
@@ -66,22 +66,24 @@ class _Periode:
         self.p_debut = self.debut - timedelta(days=jours)
         self.p_fin = self.debut - timedelta(microseconds=1)
         self.granularite = _granularite(jours)
-        self.intervalles = []
-        d = _debut_periode(self.debut.date(), self.granularite)
-        while d <= self.aujourd_hui:
-            self.intervalles.append(d)
-            d = _suivante(d, self.granularite)
+        self.intervalles = _intervalles(self.debut, self.aujourd_hui, self.granularite)
+
+    def cle(self, quand):
+        """Début de l'intervalle (heure, jour, semaine, mois) contenant ce moment."""
+        return _cle_intervalle(quand, self.granularite)
 
     def intervalle(self, quand):
         """Début de l'intervalle contenant la date, ou None hors période."""
         if not quand or quand < self.debut:
             return None
-        cle = _debut_periode(quand.date(), self.granularite)
+        cle = self.cle(quand)
         return cle if cle in self.intervalles else None
 
     def fin_intervalle(self, debut):
-        fin = datetime.combine(_suivante(debut, self.granularite), time.min) - timedelta(microseconds=1)
-        return min(fin, self.maintenant)
+        suivante = _suivante(debut, self.granularite)
+        if not isinstance(suivante, datetime):
+            suivante = datetime.combine(suivante, time.min)
+        return min(suivante - timedelta(microseconds=1), self.maintenant)
 
     def info(self):
         return {"jours": self.jours, "debut": self.debut.date().isoformat(),
@@ -421,7 +423,7 @@ def onglet_clients(magasin_id, jours=30):
         cle = per.intervalle(quand)
         if cle is None or not cid or cid in passage:
             continue
-        nouveau = _debut_periode(premiere[cid].date(), per.granularite) == cle
+        nouveau = per.cle(premiere[cid]) == cle
         evolution[cle]["nouveaux" if nouveau else "fideles"].add(cid)
     ventes_passage = sum(1 for v in toutes if str(v.get("client_id")) in passage and (_date_vente(v) or datetime.min) >= per.debut)
     ventes_periode = sum(1 for v in toutes if (_date_vente(v) or datetime.min) >= per.debut)

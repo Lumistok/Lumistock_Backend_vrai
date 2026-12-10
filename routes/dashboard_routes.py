@@ -1167,7 +1167,7 @@ def route_vue_ensemble_magasin():
       - in: query
         name: jours
         type: integer
-        enum: [7, 30, 90, 365]
+        enum: [1, 7, 30, 90, 365]
         default: 30
         description: Période analysée, comparée à la période précédente de même durée.
     responses:
@@ -1204,7 +1204,7 @@ def route_onglet_tableau_de_bord(onglet):
       - in: query
         name: jours
         type: integer
-        enum: [7, 30, 90, 365]
+        enum: [1, 7, 30, 90, 365]
         default: 30
     responses:
       200:
@@ -1259,7 +1259,7 @@ def route_vue_ensemble_gerant():
       - in: query
         name: jours
         type: integer
-        enum: [7, 30, 90, 365]
+        enum: [1, 7, 30, 90, 365]
         default: 30
     responses:
       200:

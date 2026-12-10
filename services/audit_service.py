@@ -25,6 +25,10 @@ Codes d'action (``action``), en anglais et pointés, ``groupe.verbe`` :
     staff.create
     settings.update
     impersonation.start impersonation.end
+    (sécurité) auth.login auth.login_failed auth.login_blocked auth.login_refused
+    auth.locked auth.logout auth.logout_all auth.2fa_failed auth.2fa_enabled
+    auth.2fa_disabled auth.2fa_codes_regenerated auth.password_reset_request
+    auth.password_reset auth.password_change
     (facturation) credit.adjustment plan.update subscription.* topup.*
 """
 import csv
@@ -289,6 +293,51 @@ def lister(page=1, limite=LIMITE_PAR_DEFAUT, **filtres):
     items = _lire(table, conditions, limite, (page - 1) * limite)
     return {"items": items, "total": total, "page": page, "limit": limite, "per_page": limite, "per_page": limite,
             "pages": max(1, -(-total // limite))}
+
+
+# Événements qui méritent l'attention du staff (tentatives d'intrusion, comptes bloqués).
+ACTIONS_ALERTE = ("auth.login_failed", "auth.login_blocked", "auth.locked", "auth.2fa_failed")
+SEUIL_ADRESSE_SUSPECTE = 5  # échecs depuis la même adresse sur la fenêtre
+
+
+def resume(heures=24, recents=8):
+    """Résumé du journal pour le tableau de bord du staff.
+
+    Sur les ``heures`` dernières heures : connexions réussies, échecs, comptes
+    verrouillés, actions d'administration, adresses aux échecs répétés ; plus
+    les derniers événements (tous types)."""
+    table = tables["audit_logs"]
+    heures = max(1, min(24 * 30, int(heures)))
+    depuis = datetime.utcnow() - timedelta(hours=heures)
+    with db.connection() as connexion:
+        par_action = dict(connexion.execute(
+            select(table.c.action, func.count()).where(table.c.created_at >= depuis).group_by(table.c.action)
+        ).all())
+        suspects = connexion.execute(
+            select(table.c.ip, func.count().label("n"), func.max(table.c.created_at).label("dernier"))
+            .where(table.c.created_at >= depuis, table.c.action.in_(ACTIONS_ALERTE), table.c.ip.is_not(None))
+            .group_by(table.c.ip).having(func.count() >= SEUIL_ADRESSE_SUSPECTE)
+            .order_by(func.count().desc()).limit(5)
+        ).all()
+        comptes_actifs = connexion.execute(
+            select(func.count(func.distinct(table.c.acteur_id)))
+            .where(table.c.created_at >= depuis, table.c.action == "auth.login")
+        ).scalar() or 0
+    def n(*codes):
+        return int(sum(par_action.get(c, 0) for c in codes))
+    administration = int(sum(v for k, v in par_action.items() if not str(k).startswith("auth.")))
+    return {
+        "heures": heures,
+        "connexions": n("auth.login"),
+        "comptes_connectes": int(comptes_actifs),
+        "echecs": n("auth.login_failed", "auth.2fa_failed"),
+        "blocages": n("auth.login_blocked"),
+        "verrouillages": n("auth.locked"),
+        "mots_de_passe": n("auth.password_reset", "auth.password_change"),
+        "administration": administration,
+        "adresses_suspectes": [{"ip": ip, "echecs": int(nb), "dernier": _iso(dernier)} for ip, nb, dernier in suspects],
+        "recents": _lire(table, [], max(1, min(20, int(recents)))),
+    }
 
 
 def proteger_cellule_csv(valeur):

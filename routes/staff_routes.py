@@ -455,7 +455,7 @@ def get_vue_ensemble():
       - in: query
         name: jours
         type: integer
-        enum: [7, 30, 90, 365]
+        enum: [1, 7, 30, 90, 365]
         default: 30
         description: Période analysée, comparée à la période précédente de même durée.
     responses:

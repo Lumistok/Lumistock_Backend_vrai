@@ -72,16 +72,25 @@ PLANS_PAR_DEFAUT = [
     {"code": "trial", "name": "Essai gratuit", "description": "30 jours, toutes les fonctions",
      "price_monthly_micros": 0, "price_yearly_micros": 0, "max_caissiers": 10,
      "priority_support": False, "sort_order": 0, "trial_days": 30, "active": True},
-    {"code": "starter", "name": "Lumi Starter", "description": "Pour démarrer",
+    {"code": "starter", "name": "Lumistok Starter", "description": "Pour démarrer",
      "price_monthly_micros": 7_990_000, "price_yearly_micros": 7_990_000 * 12 * 9 // 10,
      "max_caissiers": 1, "priority_support": False, "sort_order": 1, "trial_days": 0, "active": True},
-    {"code": "pro", "name": "Lumi Pro", "description": "Pour développer son commerce",
+    {"code": "pro", "name": "Lumistok Pro", "description": "Pour développer son commerce",
      "price_monthly_micros": 16_990_000, "price_yearly_micros": 16_990_000 * 12 * 9 // 10,
      "max_caissiers": 5, "priority_support": False, "sort_order": 2, "trial_days": 0, "active": True},
-    {"code": "gold", "name": "Lumi Gold", "description": "Pour les grands magasins, avec support prioritaire",
+    {"code": "gold", "name": "Lumistok Gold", "description": "Pour les grands magasins, avec support prioritaire",
      "price_monthly_micros": 39_000_000, "price_yearly_micros": 39_000_000 * 12 * 9 // 10,
      "max_caissiers": 10, "priority_support": True, "sort_order": 3, "trial_days": 0, "active": True},
 ]
+
+
+# Anciens noms par défaut : renommés au démarrage et à la migration, seulement
+# si le staff ne les a pas changés (un nom personnalisé n'est jamais écrasé).
+ANCIENS_NOMS_PLANS = {
+    "starter": ("Lumi Starter", "Lumistok Starter"),
+    "pro": ("Lumi Pro", "Lumistok Pro"),
+    "gold": ("Lumi Gold", "Lumistok Gold"),
+}
 
 
 def id_plan(code):

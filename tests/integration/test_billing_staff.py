@@ -48,7 +48,7 @@ def test_routes_staff_reservees_au_staff(client, b):
         assert client.get("/staff/billing/subscriptions", headers=entetes).status_code in (401, 403)
         assert client.post("/staff/billing/credit-adjustment", json={}, headers=entetes).status_code in (401, 403)
         assert client.get("/staff/billing/topups", headers=entetes).status_code in (401, 403)
-    assert db.tables.plans.find_one({"code": "pro"})["name"] == "Lumi Pro"
+    assert db.tables.plans.find_one({"code": "pro"})["name"] == "Lumistok Pro"
 
 
 def test_staff_liste_des_abonnements(client, b):

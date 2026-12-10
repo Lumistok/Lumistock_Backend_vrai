@@ -2,7 +2,7 @@
 
 from sqlalchemy.exc import IntegrityError
 
-from database.schema_billing import PLANS_PAR_DEFAUT, id_plan
+from database.schema_billing import ANCIENS_NOMS_PLANS, PLANS_PAR_DEFAUT, id_plan
 from extensions import db
 from services.billing_core import (
     MICROS, PERIODES, ErreurFacturation, audit, journal, lire_montant_usd, maintenant,
@@ -21,6 +21,9 @@ def assurer_plans():
                               "created_at": maintenant(), "updated_at": maintenant()})
         except IntegrityError:
             pass  # un autre processus l'a créé entre-temps
+    # Ancien nom par défaut (« Lumi Pro ») : renommé, sauf si le staff l'a personnalisé.
+    for code, (ancien, nouveau) in ANCIENS_NOMS_PLANS.items():
+        table.update_one({"code": code, "name": ancien}, {"$set": {"name": nouveau, "updated_at": maintenant()}})
 
 
 def initialiser(app):

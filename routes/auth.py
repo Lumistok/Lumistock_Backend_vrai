@@ -16,6 +16,16 @@ from marshmallow import ValidationError
 from database import sans_transaction
 from services.impersonation_service import interdit_en_impersonation
 
+
+def _journal_compte(action):
+    """Événement de sécurité du compte connecté (journal d'audit du staff)."""
+    from models.user_model import UserModel
+    from services import audit_service
+    uid = get_jwt_identity()
+    user = UserModel.find_by_id(uid) if UserModel.id_valide(uid) else None
+    audit_service.enregistrer(None, action, "utilisateur", uid,
+                              magasin_id=(user or {}).get("magasin_id"))
+
 auth_bp = Blueprint('auth_bp', __name__)
 
 
@@ -151,6 +161,7 @@ def activer_2fa():
         codes = deux_facteurs_service.activer(_moi_2fa(), data.get("code"))
     except deux_facteurs_service.ErreurDeuxFacteurs as e:
         return _erreur_2fa(e)
+    _journal_compte("auth.2fa_enabled")
     return jsonify({"message": "Double authentification activée.", "codes_secours": codes,
                     **deux_facteurs_service.etat(get_jwt_identity())}), 200
 
@@ -184,6 +195,7 @@ def desactiver_2fa():
     if erreur:
         return erreur
     deux_facteurs_service.desactiver(get_jwt_identity())
+    _journal_compte("auth.2fa_disabled")
     return jsonify({"message": "Double authentification désactivée.",
                     **deux_facteurs_service.etat(get_jwt_identity())}), 200
 
@@ -202,6 +214,7 @@ def regenerer_codes_2fa():
         codes = deux_facteurs_service.regenerer_codes(get_jwt_identity())
     except deux_facteurs_service.ErreurDeuxFacteurs as e:
         return _erreur_2fa(e)
+    _journal_compte("auth.2fa_codes_regenerated")
     return jsonify({"codes_secours": codes, **deux_facteurs_service.etat(get_jwt_identity())}), 200
 
 
@@ -265,6 +278,7 @@ def logout():
         description: Déconnexion réussie
     """
     data = request.get_json(silent=True) or {}
+    _journal_compte("auth.logout")
     return logout_service(get_jwt(), data.get("refresh_token"))
 
 
@@ -281,6 +295,7 @@ def logout_all():
       200:
         description: Sessions fermées
     """
+    _journal_compte("auth.logout_all")
     return logout_all_service(get_jwt_identity())
 
 

@@ -1,6 +1,6 @@
 """Tableau de bord de l'admin et du manager d'un magasin.
 
-Toutes les données en un seul appel, pour une période (7, 30, 90 ou 365
+Toutes les données en un seul appel, pour une période (1, 7, 30, 90 ou 365
 jours) comparée à la période précédente de même durée.
 
 Les chiffres financiers (chiffre d'affaires, marge, résultat, encaissements)
@@ -27,7 +27,9 @@ from extensions import db
 from utils.heure import maintenant as heure_magasin
 from utils.pays import devise_magasin
 
-PERIODES = (7, 30, 90, 365)
+# 1 = aujourd'hui (découpé par heure, comparé à hier).
+PERIODES = (1, 7, 30, 90, 365)
+MESSAGE_PERIODE = "Période invalide : 1, 7, 30, 90 ou 365 jours."
 STATUTS_PAIEMENT = ("payé", "partiellement payé", "non payé")
 DELAI_CREANCE_EN_RETARD = 30  # jours : une vente impayée plus ancienne est « en retard »
 DELAI_PEREMPTION = 30  # jours : produits qui périment bientôt
@@ -61,6 +63,8 @@ def _date_vente(vente):
 
 
 def _granularite(jours):
+    if jours == 1:
+        return "heure"
     if jours <= 31:
         return "jour"
     if jours <= 92:
@@ -69,6 +73,8 @@ def _granularite(jours):
 
 
 def _debut_periode(jour, granularite):
+    if granularite == "heure":
+        return jour.replace(minute=0, second=0, microsecond=0)
     if granularite == "jour":
         return jour
     if granularite == "semaine":
@@ -77,11 +83,33 @@ def _debut_periode(jour, granularite):
 
 
 def _suivante(debut, granularite):
+    if granularite == "heure":
+        return debut + timedelta(hours=1)
     if granularite == "jour":
         return debut + timedelta(days=1)
     if granularite == "semaine":
         return debut + timedelta(weeks=1)
     return debut + relativedelta(months=1)
+
+
+def _cle_intervalle(quand, granularite):
+    """Début de l'intervalle (heure, jour, semaine ou mois) qui contient ce moment."""
+    if granularite == "heure":
+        return _debut_periode(quand, granularite)
+    return _debut_periode(quand.date() if isinstance(quand, datetime) else quand, granularite)
+
+
+def _intervalles(debut, aujourd_hui, granularite):
+    """Intervalles de la période. Aujourd'hui : les 24 heures de la journée (axe stable,
+    les heures à venir restent vides) ; sinon du début de la période à aujourd'hui."""
+    if granularite == "heure":
+        minuit = datetime.combine(aujourd_hui, time.min)
+        return [minuit + timedelta(hours=h) for h in range(24)]
+    cles, d = [], _debut_periode(debut.date(), granularite)
+    while d <= aujourd_hui:
+        cles.append(d)
+        d = _suivante(d, granularite)
+    return cles
 
 
 def _noms_utilisateurs(ids):
@@ -104,7 +132,7 @@ def _clients(ids):
 def get_vue_ensemble_magasin(magasin_id, jours=30):
     jours = int(jours)
     if jours not in PERIODES:
-        raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
+        raise ValueError(MESSAGE_PERIODE)
 
     maintenant = heure_magasin()
     aujourd_hui = maintenant.date()
@@ -172,16 +200,13 @@ def get_vue_ensemble_magasin(magasin_id, jours=30):
 
     # --- Série temporelle : CA net et encaissements ---------------------------------
     granularite = _granularite(jours)
-    cles, d = [], _debut_periode(debut.date(), granularite)
-    while d <= aujourd_hui:
-        cles.append(d)
-        d = _suivante(d, granularite)
+    cles = _intervalles(debut, aujourd_hui, granularite)
     serie = {c: {"ca": 0.0, "encaisse": 0.0, "ventes": 0} for c in cles}
 
     def seau(quand):
         if not quand:
             return None
-        cle = _debut_periode(quand.date(), granularite)
+        cle = _cle_intervalle(quand, granularite)
         return cle if cle in serie else None
 
     for v in ctx.ventes_entre(debut, maintenant):

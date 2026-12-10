@@ -32,7 +32,7 @@ from utils.heure import maintenant as heure_magasin, aujourdhui as jour_magasin,
 
 # Nombre de périodes affichées par le graphique d'utilisation.
 GRANULARITES = {"jour": 7, "semaine": 8, "mois": 12, "annee": 5}
-PERIODES_VUE_ENSEMBLE = (7, 30, 90, 365)
+PERIODES_VUE_ENSEMBLE = (1, 7, 30, 90, 365)  # 1 = aujourd'hui, comparé à hier
 STATUTS_PAIEMENT = ("payé", "partiellement payé", "non payé")
 METHODES_PAIEMENT = ("cash", "om", "momo", "bancaire")
 DEVISE_PAR_DEFAUT = "XAF"
@@ -413,12 +413,12 @@ def _max_par_magasin(nom, colonne, *conditions):
 def get_vue_ensemble_plateforme(jours=30):
     """Toutes les données du tableau de bord super-admin, en un seul appel.
 
-    :param jours: longueur de la période analysée (7, 30, 90 ou 365), comparée
+    :param jours: longueur de la période analysée (1, 7, 30, 90 ou 365), comparée
                   à la période de même longueur juste avant.
     """
     jours = int(jours)
     if jours not in PERIODES_VUE_ENSEMBLE:
-        raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
+        raise ValueError("Période invalide : 1, 7, 30, 90 ou 365 jours.")
 
     maintenant = heure_magasin()
     aujourd_hui = maintenant.date()

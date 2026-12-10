@@ -55,6 +55,29 @@ def lister_audit():
         return _erreur(e)
 
 
+@audit_bp.route("/staff/audit/resume", methods=["GET"])
+@jwt_required()
+@staff_required
+def resume_audit():
+    """
+    Résumé du journal pour le tableau de bord du staff (sécurité et activité)
+    ---
+    tags:
+      - Staff
+    parameters:
+      - {in: query, name: heures, type: integer, default: 24, description: "Fenêtre analysée, 720 au maximum"}
+    responses:
+      200:
+        description: "{connexions, comptes_connectes, echecs, blocages, verrouillages, mots_de_passe, administration, adresses_suspectes, recents}"
+      403:
+        description: Réservé au staff
+    """
+    try:
+        return jsonify(audit_service.resume(heures=request.args.get("heures", 24))), 200
+    except (TypeError, ValueError):
+        return _erreur("Le paramètre « heures » doit être un nombre entier.")
+
+
 @audit_bp.route("/staff/audit/export", methods=["GET"])
 @jwt_required()
 @staff_required

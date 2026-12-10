@@ -19,7 +19,7 @@ from flask_jwt_extended import create_access_token, create_refresh_token, decode
 from models.connexion_model import ConnexionModel
 from models.magasin_model import MagasinModel
 from models.revoked_token_model import RevokedTokenModel
-from models.user_model import UserModel
+from models.user_model import MAX_ECHECS_CONNEXION, UserModel
 from utils import email as email_utils
 from utils.error_handler import handle_error
 from utils.jwt_token import (
@@ -68,6 +68,18 @@ def creer_tokens(user):
     )
 
 
+def _journal(action, user=None, details=None):
+    """Événement de sécurité dans le journal d'audit (connexions, mots de passe, 2FA).
+
+    Ne lève jamais d'erreur. Aucun mot de passe ni code n'est écrit : seulement
+    qui, quoi, depuis quelle adresse, et la raison d'un refus."""
+    from services import audit_service
+    audit_service.enregistrer(
+        user if user else None, action, "utilisateur" if user else None,
+        str(user["_id"]) if user else None,
+        magasin_id=user.get("magasin_id") if user else None, details=details)
+
+
 # Fonction de connexion de l'utilisateur
 def login_user(email, password):
     email = (email or "").strip().lower()
@@ -75,29 +87,39 @@ def login_user(email, password):
 
     attente = limite_atteinte(f"login-ip:{ip}", LOGIN_IP_MAX, LOGIN_IP_FENETRE)
     if attente:
+        _journal("auth.login_blocked", details={"raison": "trop_de_tentatives_adresse", "email": email[:120]})
         return _trop_de_tentatives(attente)
 
     user = UserModel.find_by_email(email) if email else None
     if not user:
         UserModel.check_password({"password": _hash_factice()}, password)
+        if email:
+            _journal("auth.login_failed", details={"raison": "compte_inconnu", "email": email[:120]})
         return handle_error(MESSAGE_IDENTIFIANTS, 401)
 
     if UserModel.est_verrouille(user):
         attente = int((user["locked_until"] - datetime.utcnow()).total_seconds())
+        _journal("auth.login_blocked", user, {"raison": "compte_verrouille"})
         return _trop_de_tentatives(attente)
 
     if not UserModel.check_password(user, password):
+        echecs = int(user.get("failed_logins", 0) or 0) + 1
         UserModel.enregistrer_echec_connexion(user)
+        _journal("auth.login_failed", user, {"raison": "mot_de_passe", "echecs_consecutifs": echecs})
+        if echecs >= MAX_ECHECS_CONNEXION:
+            _journal("auth.locked", user, {"echecs_consecutifs": echecs})
         return handle_error(MESSAGE_IDENTIFIANTS, 401)
     UserModel.reinitialiser_echecs_connexion(user)
 
     erreur, magasin = _controle_compte(user)
     if erreur:
+        _journal("auth.login_refused", user, {"raison": _raison_refus(user)})
         return erreur
     # Maintenance : seul le staff ouvre une session (refus après vérification du mot de passe).
     from services import platform_service
     erreur = platform_service.refuser_si_maintenance(user)
     if erreur:
+        _journal("auth.login_refused", user, {"raison": "maintenance"})
         return erreur
 
     # Double authentification activée : le mot de passe ne suffit pas, le
@@ -111,6 +133,14 @@ def login_user(email, password):
         }), 200
 
     return _ouvrir_session(user, magasin, ip)
+
+
+def _raison_refus(user):
+    """Raison lisible d'un refus de _controle_compte, pour le journal."""
+    if not user.get("is_active", False):
+        return "compte_inactif"
+    magasin = MagasinModel.get_magasin_by_id(user.get("magasin_id")) if user.get("magasin_id") else None
+    return "magasin_introuvable" if not magasin else "magasin_inactif"
 
 
 def _controle_compte(user):
@@ -129,8 +159,9 @@ def _controle_compte(user):
     return None, magasin
 
 
-def _ouvrir_session(user, magasin, ip):
+def _ouvrir_session(user, magasin, ip, deux_facteurs=False):
     access_token, refresh_token = creer_tokens(user)
+    _journal("auth.login", user, {"deux_facteurs": True} if deux_facteurs else None)
 
     ConnexionModel.create_connexion({
         "user_id": user["_id"],
@@ -188,22 +219,27 @@ def login_deux_facteurs(jeton, code):
         return handle_error("Session de connexion invalide : reconnectez-vous.", 401)
     if UserModel.est_verrouille(user):
         attente = int((user["locked_until"] - datetime.utcnow()).total_seconds())
+        _journal("auth.login_blocked", user, {"raison": "compte_verrouille"})
         return _trop_de_tentatives(attente)
     attente = limite_atteinte(f"login-2fa:{user['_id']}", CODE_2FA_MAX, CODE_2FA_FENETRE)
     if attente:
+        _journal("auth.login_blocked", user, {"raison": "trop_de_codes_2fa"})
         return _trop_de_tentatives(attente)
 
     erreur, magasin = _controle_compte(user)
     if erreur:
+        _journal("auth.login_refused", user, {"raison": _raison_refus(user)})
         return erreur
     from services import platform_service
     erreur = platform_service.refuser_si_maintenance(user)
     if erreur:
+        _journal("auth.login_refused", user, {"raison": "maintenance"})
         return erreur
     if not deux_facteurs_service.verifier(user["_id"], code):
+        _journal("auth.2fa_failed", user)
         return handle_error("Code incorrect ou déjà utilisé.", 401)
     reinitialiser(f"login-2fa:{user['_id']}")
-    return _ouvrir_session(user, magasin, ip)
+    return _ouvrir_session(user, magasin, ip, deux_facteurs=True)
 
 
 # Fonction pour rafraîchir le token de l'utilisateur
@@ -289,6 +325,7 @@ def send_reset_email_service(email):
     user = UserModel.find_by_email(email)
     if user and user.get("is_active", False):
         envoyer_lien_compte(user, "reset")
+        _journal("auth.password_reset_request", user)
     return reponse
 
 
@@ -311,7 +348,7 @@ def reset_password_service(token, new_password, confirm_password):
     if new_password != confirm_password:
         return jsonify({"error": "Les nouveaux mots de passe ne correspondent pas."}), 400
     try:
-        user, _ = verify_account_token(token, ("reset", "invitation"))
+        user, purpose = verify_account_token(token, ("reset", "invitation"))
     except LienInvalide as e:
         return jsonify({"error": str(e)}), 400
     erreur = erreur_robustesse(new_password, user.get("email"))
@@ -319,6 +356,7 @@ def reset_password_service(token, new_password, confirm_password):
         return jsonify({"error": erreur}), 400
     UserModel.set_password(str(user["_id"]), new_password)
     reinitialiser(f"forgot-email:{user['email']}")
+    _journal("auth.password_reset", user, {"lien": purpose})
     return jsonify({"message": "Mot de passe enregistré. Vous pouvez maintenant vous connecter."}), 200
 
 
@@ -339,6 +377,7 @@ def change_user_password_service(user_id, old_password, new_password, confirm_pa
     if erreur:
         return jsonify({"error": erreur}), 400
     UserModel.set_password(user_id, new_password)
+    _journal("auth.password_change", user)
     # Les autres sessions sont fermées ; la session courante reçoit de nouveaux tokens.
     user = UserModel.find_by_id(user_id)
     access_token, refresh_token = creer_tokens(user)

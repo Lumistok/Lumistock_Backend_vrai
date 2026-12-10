@@ -17,8 +17,8 @@ from models.client_model import est_nom_client_par_defaut
 from models.magasin_model import MagasinModel
 from services.rapport_service import _ventes_du_magasin, rapport_encaissements
 from services.stats_admin_service import (
-    DELAI_CREANCE_EN_RETARD, PERIODES, STATUTS_PAIEMENT,
-    _arrondi, _clients, _date_vente, _debut_periode, _granularite, _iso, _num, _suivante, _variation,
+    DELAI_CREANCE_EN_RETARD, MESSAGE_PERIODE, PERIODES, STATUTS_PAIEMENT,
+    _arrondi, _cle_intervalle, _clients, _date_vente, _granularite, _intervalles, _iso, _num, _variation,
 )
 from utils.heure import maintenant as heure_magasin
 from utils.pays import devise_magasin
@@ -33,7 +33,7 @@ def _ht(vente):
 def get_vue_ensemble_gerant(gerant, jours=30):
     jours = int(jours)
     if jours not in PERIODES:
-        raise ValueError("Période invalide : 7, 30, 90 ou 365 jours.")
+        raise ValueError(MESSAGE_PERIODE)
     gerant_id = str(gerant["_id"])
     magasin_id = str(gerant["magasin_id"])
 
@@ -85,16 +85,13 @@ def get_vue_ensemble_gerant(gerant, jours=30):
 
     # --- Série : CA et encaissements par jour / semaine / mois ------------------------
     granularite = _granularite(jours)
-    cles, d = [], _debut_periode(debut.date(), granularite)
-    while d <= aujourd_hui:
-        cles.append(d)
-        d = _suivante(d, granularite)
+    cles = _intervalles(debut, aujourd_hui, granularite)
     serie = {c: {"ca": 0.0, "encaisse": 0.0, "ventes": 0} for c in cles}
 
     def seau(quand):
         if not quand:
             return None
-        cle = _debut_periode(quand.date(), granularite)
+        cle = _cle_intervalle(quand, granularite)
         return cle if cle in serie else None
 
     for v in courantes:

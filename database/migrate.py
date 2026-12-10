@@ -15,7 +15,7 @@ from sqlalchemy.schema import CreateColumn
 from database.backend import database_url
 from database.codec import to_row
 from database.schema import metadata, migrations, tables
-from database.schema_billing import PLANS_PAR_DEFAUT, id_plan
+from database.schema_billing import ANCIENS_NOMS_PLANS, PLANS_PAR_DEFAUT, id_plan
 
 
 EXPECTED_TABLES = [*tables, "schema_migrations"]
@@ -65,7 +65,7 @@ def ensure_mysql_database(url):
 
 
 def semer_plans(connection):
-    """Insère les plans de départ absents (jamais de modification : le staff les édite)."""
+    """Insère les plans de départ absents et renomme un ancien nom par défaut (un plan édité par le staff n'est jamais modifié)."""
     plans = tables["plans"]
     maintenant = datetime.utcnow()
     for plan in PLANS_PAR_DEFAUT:
@@ -73,6 +73,9 @@ def semer_plans(connection):
         if not existe:
             connection.execute(plans.insert().values(**to_row(
                 plans, {**plan, "_id": id_plan(plan["code"]), "created_at": maintenant, "updated_at": maintenant})))
+    for code, (ancien, nouveau) in ANCIENS_NOMS_PLANS.items():
+        connection.execute(plans.update().where(plans.c.code == code, plans.c.name == ancien)
+                           .values(name=nouveau, updated_at=maintenant))
 
 
 def migrate(config, create_database=True):

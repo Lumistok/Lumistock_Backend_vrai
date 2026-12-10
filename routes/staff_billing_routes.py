@@ -4,6 +4,7 @@
   GET  /staff/billing/plans
   PUT  /staff/billing/plans/<code>          {name, description, price_*_micros|usd, max_caissiers, priority_support, active}
   GET  /staff/billing/subscriptions?status=&q=&page=&limit=
+  GET  /staff/billing/overview?months=12      (tableau de bord : revenu récurrent, statuts, forfaits, revenus)
   POST /staff/billing/credit-adjustment     {magasin_id, amount_usd (signé), reason}
   GET  /staff/billing/topups?status=review
   POST /staff/billing/topups/<invoice_id>/resolve   {decision: credit|reject, note}   (recharge en revue)
@@ -54,6 +55,13 @@ def abonnements(acteur):
     return jsonify(staff.lister_abonnements(
         request.args.get("status") or None, request.args.get("q") or None,
         _entier("page", 1, 1, 100000), _entier("limit", 50, 1, 200))), 200
+
+
+@staff_billing_bp.route("/overview", methods=["GET"])
+@_staff
+def vue_ensemble(acteur):
+    """Tableau de bord des abonnements des magasins (staff)."""
+    return jsonify(staff.vue_abonnements(_entier("months", 12, 3, 24))), 200
 
 
 @staff_billing_bp.route("/credit-adjustment", methods=["POST"])
