@@ -1,12 +1,12 @@
-# 🛵 Lumistock - Backend de l'application de gestion de Stock
+# 🛵 Lumistok - Backend de l'application de gestion de Stock
 
-Bienvenue dans le backend de **Lumistock**, une application intelligente de gestion de stock conçue pour les boutiquiers, magasins et clients. Cette API REST robuste permet la gestion des stock, manageurs, administrateur, des clients, des statistiques commerciales, ainsi que l’analyse des zones de performance.
+Bienvenue dans le backend de **Lumistok**, une application intelligente de gestion de stock conçue pour les boutiquiers, magasins et clients. Cette API REST robuste permet la gestion des stock, manageurs, administrateur, des clients, des statistiques commerciales, ainsi que l’analyse des zones de performance.
 
 ---
 
 ## 📁 Structure du projet
 
-Lumistock-backend/
+Lumistok-backend/
 ├── app.py # Entrée principale de l’application Flask
 ├── config.py # Configuration générale
 ├── dockerfile # Dockerfile pour la containerisation

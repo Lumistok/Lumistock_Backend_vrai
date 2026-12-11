@@ -304,7 +304,7 @@ def situation_clients(magasin_id):
         paye = float(vente.get("montant_paye", 0) or 0)
         if total - paye > 0:
             achats.setdefault(str(vente.get("client_id")), []).append(_achat(vente, total, paye))
-    # Dettes d'avant Lumistock : présentées comme un achat antérieur.
+    # Dettes d'avant Lumistok : présentées comme un achat antérieur.
     for d in db.tables.dettes_ouverture.find({"magasin_id": mid, "deleted_at": {"$exists": False}}):
         total, paye = float(d.get("montant", 0) or 0), float(d.get("montant_paye", 0) or 0)
         if total - paye > 0:
@@ -743,9 +743,9 @@ def _envoyer_email(magasin, destinataire, sujet, texte):
          f'color:#3b0764">{nom_magasin}</p>' if nom_magasin else "")
         + f'<p style="margin:0;font-size:16px;line-height:25px">{corps_html}</p>'
         + '<p style="margin:28px 0 0;font-size:12px;color:#94a3b8">Message envoyé par '
-        + (nom_magasin or "votre magasin") + " avec Lumistock. Répondez à cet email pour écrire au magasin.</p>"
+        + (nom_magasin or "votre magasin") + " avec Lumistok. Répondez à cet email pour écrire au magasin.</p>"
     )
-    # Reply-To : les réponses du client vont au magasin, pas à Lumistock.
+    # Reply-To : les réponses du client vont au magasin, pas à Lumistok.
     msg = message_email(sujet, destinataire, texte, habiller(contenu, sujet), reply_to=magasin.get("email"))
     ok = _envoyer(msg, destinataire)
     return ok, None, None if ok else "Le serveur email a refusé l'envoi."

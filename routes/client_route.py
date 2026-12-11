@@ -155,7 +155,7 @@ def create_client():
     file = request.files.get("photo_profil")
     # Le formulaire envoyait la photo sous « image » : on accepte les deux noms.
     file = file or request.files.get("image")
-    # Dette d'avant Lumistock, saisie dès la création (facultative).
+    # Dette d'avant Lumistok, saisie dès la création (facultative).
     dette = {cle: data.pop(cle, None) for cle in ("dette_ouverture", "dette_ouverture_date", "dette_ouverture_note")}
     montant_dette = None
     if dette["dette_ouverture"] not in (None, ""):
@@ -1545,7 +1545,7 @@ def compte_client(client_id):
 @jwt_required()
 @role_required("admin", "manager", "livreur")
 def definir_dette_ouverture(client_id):
-    """Dette d'avant Lumistock (cahier de crédit) : { montant, date_origine, note }.
+    """Dette d'avant Lumistok (cahier de crédit) : { montant, date_origine, note }.
 
     Un montant de 0 supprime la dette (si rien n'a encore été réglé). Un gérant
     peut la saisir pour un client qui n'en a pas, pas la modifier ensuite.
@@ -1656,7 +1656,7 @@ def exporter_clients_excel():
 @role_required("admin", "manager", "livreur")
 def exporter_dettes_client_excel(client_id):
     """
-    Relevé des dettes d'un client en Excel : dette d'avant Lumistock et chaque vente
+    Relevé des dettes d'un client en Excel : dette d'avant Lumistok et chaque vente
     impayée (articles, payé, reste, ancienneté). Un gérant ne voit que ses ventes.
     ---
     tags:

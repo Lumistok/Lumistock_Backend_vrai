@@ -9,7 +9,7 @@ NOM_CLIENT_PAR_DEFAUT = "Client divers"
 ANCIEN_NOM_CLIENT_PAR_DEFAUT = "Autres"
 NOMS_CLIENT_PAR_DEFAUT = (NOM_CLIENT_PAR_DEFAUT, ANCIEN_NOM_CLIENT_PAR_DEFAUT)
 TELEPHONE_CLIENT_PAR_DEFAUT = "00000000"
-EMAIL_CLIENT_PAR_DEFAUT = "autres@lumistock.com"  # repère technique, gardé tel quel
+EMAIL_CLIENT_PAR_DEFAUT = "autres@lumistok.com"  # repère technique, gardé tel quel
 
 
 def est_nom_client_par_defaut(nom):

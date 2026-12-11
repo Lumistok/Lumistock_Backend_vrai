@@ -8,7 +8,7 @@ from services.voix_ia import texte_en_mp3
 
 journal = logging.getLogger(__name__)
 
-CONSIGNES = """Tu es l'assistant vocal de Lumistock. Tu fais à {nom}, {role}, le compte rendu de la JOURNÉE D'HIER{portee}.
+CONSIGNES = """Tu es l'assistant vocal de Lumistok. Tu fais à {nom}, {role}, le compte rendu de la JOURNÉE D'HIER{portee}.
 Commence par « Bonjour {nom} ». En 100 mots environ, donne : les ventes d'hier (nombre, chiffre d'affaires, encaissé, crédit),
 les articles les plus vendus hier{vendeurs}, puis les clients qui doivent le plus et les articles en rupture ou qui vont manquer,
 et termine par une seule action prioritaire pour aujourd'hui. S'il n'y a eu aucune vente hier, dis-le simplement.

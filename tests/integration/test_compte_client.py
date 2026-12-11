@@ -1,4 +1,4 @@
-"""Dette d'ouverture (dette d'avant Lumistock), règlements répartis et abandon du reste."""
+"""Dette d'ouverture (dette d'avant Lumistok), règlements répartis et abandon du reste."""
 from datetime import datetime, timedelta
 
 from bson import ObjectId
@@ -145,7 +145,7 @@ def test_demande_d_abandon_du_gerant_validee_ou_refusee(client, app, magasins):
 
 def test_gerant_autorise_abandonne_directement_et_modifie_la_dette(client, app, magasins):
     """Paramètres > Accès : l'admin donne au gérant « Abandonner le reste » et
-    « Modifier une dette d'avant Lumistock »."""
+    « Modifier une dette d'avant Lumistok »."""
     from tests.integration.test_livraisons_magasin import _livraison_gerant
     a = magasins["A"]
     r = client.put("/magasin/permissions", headers=_h(a, "admin"), json={"droits": {

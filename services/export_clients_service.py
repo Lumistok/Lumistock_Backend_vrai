@@ -1,7 +1,7 @@
 """Exports Excel des clients, avec l'en-tête de l'entreprise.
 
 - liste des clients (tous, ou seulement ceux qui doivent de l'argent) ;
-- relevé des dettes d'un client : dette d'avant Lumistock et chaque vente
+- relevé des dettes d'un client : dette d'avant Lumistok et chaque vente
   impayée (articles, payé, reste, ancienneté).
 
 Même en-tête que les PDF : logo, dénomination, raison sociale, adresse,
@@ -78,7 +78,7 @@ def _entete(ws, magasin, titre, sous_titre, nb_colonnes, boutique=None):
     m = magasin or {}
     a_logo = bool(m.get("logo"))
     col = 3 if a_logo else 1  # le texte se décale si le logo occupe les premières colonnes
-    ws.cell(row=1, column=col, value=m.get("denomination") or "Lumistock").font = Font(size=16, bold=True, color=VIOLET)
+    ws.cell(row=1, column=col, value=m.get("denomination") or "Lumistok").font = Font(size=16, bold=True, color=VIOLET)
     ligne = 2
     for texte in lignes_entreprise(m):
         ws.cell(row=ligne, column=col, value=texte).font = Font(size=9, color=GRIS)
@@ -192,7 +192,7 @@ def excel_clients(clients, magasin, dettes_seulement=False, boutique=None):
     ws.title = "Clients endettés" if dettes_seulement else "Clients"
     colonnes = [("Client", 28, "texte"), ("Téléphone", 18, "texte"), ("Ville / quartier", 24, "texte"),
                 ("Ventes", 9, "nombre"), ("Montant acheté", 17, "argent"), ("Dette totale", 17, "argent"),
-                ("dont dette d'avant Lumistock", 18, "argent"), ("Solde du compte", 16, "argent"), ("Client depuis", 13, "date")]
+                ("dont dette d'avant Lumistok", 18, "argent"), ("Solde du compte", 16, "argent"), ("Client depuis", 13, "date")]
     titre = "Clients qui ont des dettes" if dettes_seulement else "Liste des clients"
     total_dette = sum(c.get("dette") or 0 for c in clients)
     debut = _entete(ws, magasin, titre, f"{len(clients)} client(s) · total dû : {total_dette:,.0f} {devise}".replace(",", " "),
@@ -228,7 +228,7 @@ def excel_dettes_client(situation, client, magasin, boutique=None):
     dette = situation.get("dette_ouverture")
     if dette and (dette.get("reste") or 0) > 0.004:
         origine = _date(dette.get("date_origine")) or _date(dette.get("created_at"))
-        lignes.append([origine, "Dette d'ouverture", dette.get("note") or "Dette d'avant Lumistock (cahier de crédit)", "",
+        lignes.append([origine, "Dette d'ouverture", dette.get("note") or "Dette d'avant Lumistok (cahier de crédit)", "",
                        dette.get("montant") or 0, dette.get("montant_paye") or 0, dette.get("reste") or 0,
                        (heure_magasin() - origine).days if origine else None])
     for v in situation.get("ventes_impayees") or []:

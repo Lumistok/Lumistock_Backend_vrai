@@ -1,4 +1,4 @@
-"""MySQL persistence for Lumistock (SQLAlchemy Core + PyMySQL)."""
+"""MySQL persistence for Lumistok (SQLAlchemy Core + PyMySQL)."""
 
 from database.backend import SQLDatabase, sans_transaction
 

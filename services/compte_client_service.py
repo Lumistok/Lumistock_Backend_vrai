@@ -1,7 +1,7 @@
 """Compte d'un client : dette d'ouverture, règlements et situation.
 
 - Dette d'ouverture : ce que le client devait AVANT l'installation de
-  Lumistock (cahier de crédit). Elle se saisit une seule fois, sur la fiche du
+  Lumistok (cahier de crédit). Elle se saisit une seule fois, sur la fiche du
   client, et n'est jamais ajoutée au total d'une vente : sinon un impayé
   serait compté deux fois (dans la vente d'origine et dans la nouvelle).
 - Règlement : l'argent versé par le client est réparti automatiquement, comme
@@ -262,7 +262,7 @@ def regler(client, montant, methode="cash", par=None, livreur_id=None):
             "paiements": list(dette.get("paiements") or []) + [paiement],
             "updated_at": maintenant,
         }})
-        affectations.append({"type": "dette_ouverture", "libelle": "Dette d'avant Lumistock", "montant": part,
+        affectations.append({"type": "dette_ouverture", "libelle": "Dette d'avant Lumistok", "montant": part,
                              "reste": round(du - part, 2)})
         reste = round(reste - part, 2)
 

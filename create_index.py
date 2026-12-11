@@ -7,4 +7,4 @@ from scripts.migrate_database import settings_from_config
 
 if __name__ == "__main__":
     migrate(settings_from_config(Config))
-    print("Schéma SQL Lumistock initialisé.")
+    print("Schéma SQL Lumistok initialisé.")

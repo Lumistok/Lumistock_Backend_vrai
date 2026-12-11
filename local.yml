@@ -26,7 +26,7 @@ services:
 
   mysql:
     image: mysql:8.0
-    container_name: lumistock_mysql
+    container_name: lumistok_mysql
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-lumistock_root}
       MYSQL_DATABASE: ${MYSQL_DATABASE:-Lumistock_bd}

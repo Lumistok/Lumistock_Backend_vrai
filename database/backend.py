@@ -63,8 +63,8 @@ class SQLDatabase:
             options["connect_args"] = {"connect_timeout": 5}
         engine = create_engine(url, **options)
         if engine.dialect.name not in ("mysql", "mariadb", "sqlite"):
-            raise ValueError("Lumistock requires MySQL/MariaDB")
-        app.extensions["lumistock_sql"] = engine
+            raise ValueError("Lumistok requires MySQL/MariaDB")
+        app.extensions["lumistok_sql"] = engine
 
         # Idempotent : seules les tables absentes sont créées. La commande de
         # migration reste nécessaire pour créer une base MySQL inexistante.
@@ -101,7 +101,7 @@ class SQLDatabase:
 
     @property
     def engine(self):
-        return current_app.extensions["lumistock_sql"]
+        return current_app.extensions["lumistok_sql"]
 
     @contextmanager
     def transaction(self):

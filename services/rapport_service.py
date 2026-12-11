@@ -333,7 +333,7 @@ def rapport_encaissements(magasin_id, debut, fin, filtres=None, livreur_id=None)
                 "detail": detail, "par": r.get("par_nom") or noms.utilisateur(r.get("par")),
             })
 
-    # Règlements des dettes d'ouverture (dettes d'avant Lumistock).
+    # Règlements des dettes d'ouverture (dettes d'avant Lumistok).
     from services.compte_client_service import reglements_ouverture
     for r in reglements_ouverture(magasin_id, par=livreur_id):
         quand = heure_locale(r["date"])

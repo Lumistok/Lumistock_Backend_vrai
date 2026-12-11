@@ -4,7 +4,7 @@ from models.user_model import UserModel
 from services.ia_contexte import IAErreur, IANonConfiguree, appeler_ia, date_locale_texte, donnees_completes
 from services.voix_ia import texte_en_mp3
 
-CONSIGNES = """Tu es l'assistant vocal de Lumistock. {nom} ({role}) te pose une question sur {portee}.
+CONSIGNES = """Tu es l'assistant vocal de Lumistok. {nom} ({role}) te pose une question sur {portee}.
 Les données fournies contiennent le stock article par article, les ventes d'hier et d'aujourd'hui en détail
 (articles, vendeurs, clients) et les chiffres des 30 derniers jours : cherche la réponse dedans avant de dire qu'elle manque.
 Pour une question sur hier ou aujourd'hui, utilise la journée correspondante, pas les 30 jours.

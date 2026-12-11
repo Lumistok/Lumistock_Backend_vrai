@@ -6,4 +6,4 @@ from config import Config
 
 if __name__ == "__main__":
     migrate(settings_from_config(Config))
-    print("Schéma SQL Lumistock vérifié pour les produits.")
+    print("Schéma SQL Lumistok vérifié pour les produits.")
