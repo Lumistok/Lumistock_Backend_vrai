@@ -36,14 +36,14 @@ def sans_transaction(fn):
     return fn
 
 
-def _horodater(values):
+def _horodater(values, explicite=False):
     """Date de dernière modification de la ligne, en UTC, posée à chaque écriture.
 
-    Seule la colonne SQL change (pas le document lu par l'API) : la
-    synchronisation de Lumistok Desktop envoie les lignes modifiées depuis
-    cette date.
+    La synchronisation de Lumistok Desktop envoie les lignes modifiées depuis
+    cette date. Une date posée explicitement par l'écriture elle-même est
+    gardée (par exemple une campagne dont on fixe la date de reprise).
     """
-    if "updated_at" in values:
+    if "updated_at" in values and not (explicite and values["updated_at"] is not None):
         values["updated_at"] = datetime.utcnow()
     return values
 
@@ -321,7 +321,7 @@ class Repository:
         if not ObjectId.is_valid(str(document["_id"])):
             raise ValueError("Identifiers must be 24 hexadecimal characters")
         with self.database.connection(write=True) as connection:
-            connection.execute(self.table.insert().values(**_horodater(to_row(self.table, document))))
+            connection.execute(self.table.insert().values(**_horodater(to_row(self.table, document), explicite=True)))
         return SimpleNamespace(inserted_id=document["_id"], acknowledged=True)
 
     def insert_many(self, documents):
@@ -363,7 +363,7 @@ class Repository:
             for original in documents:
                 updated = self._updated(original, update)
                 if updated != original:
-                    connection.execute(self.table.update().where(self.table.c._id == str(original["_id"])).values(**_horodater(to_row(self.table, updated))))
+                    connection.execute(self.table.update().where(self.table.c._id == str(original["_id"])).values(**_horodater(to_row(self.table, updated), explicite=updated.get("updated_at") != original.get("updated_at"))))
                     modified += 1
                 returned = updated if return_document else original
             upserted = None
@@ -371,7 +371,7 @@ class Repository:
                 seed = {k: v for k, v in query.items() if not k.startswith("$") and not isinstance(v, dict)}
                 seed.setdefault("_id", ObjectId())
                 updated = self._updated(seed, update, inserting=True)
-                connection.execute(self.table.insert().values(**_horodater(to_row(self.table, updated))))
+                connection.execute(self.table.insert().values(**_horodater(to_row(self.table, updated), explicite=True)))
                 upserted = updated["_id"]
                 returned = updated if return_document else None
         return SimpleNamespace(matched_count=len(documents), modified_count=modified, upserted_id=upserted, acknowledged=True), returned
