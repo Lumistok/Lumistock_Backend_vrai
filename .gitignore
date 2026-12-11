@@ -311,3 +311,6 @@ cache/
 
 # Files uploaded by users (supplier invoice attachments), created at runtime
 private/
+
+# Spec PyInstaller de Lumistok Desktop (sidecar), versionnée.
+!lumistok-backend.spec

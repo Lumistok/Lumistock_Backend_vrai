@@ -1,6 +1,7 @@
 # app.py
 # Triggering reload
 import os
+import sys
 import time
 from flask import Flask, jsonify
 from flask_jwt_extended import JWTManager
@@ -69,7 +70,11 @@ ROUTES_CAISSIER = (
 def create_app(config=None):
     """Factory pour créer et configurer l'application Flask."""
     
-    app = Flask(__name__, template_folder='templates', static_folder='static')
+    # Lumistok Desktop (PyInstaller) : templates/, static/ et data/ sont
+    # extraits dans sys._MEIPASS.
+    racine = getattr(sys, "_MEIPASS", None) if getattr(sys, "frozen", False) else None
+    app = Flask(__name__, template_folder='templates', static_folder='static',
+                **({"root_path": racine} if racine else {}))
     app.json_provider_class = LumistokJSONProvider
     app.json = app.json_provider_class(app)
     app.config.from_object(Config)
@@ -93,6 +98,12 @@ def create_app(config=None):
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
     # Créer automatiquement le dossier pour les images de staff si nécessaire
     os.makedirs(app.config["STAFF_IMAGE_FOLDER"], exist_ok=True)
+
+    # Lumistok Desktop : base SQLite du dossier de données, schéma créé ou mis
+    # à jour au démarrage (mêmes étapes que scripts/migrate_database).
+    if app.config.get("LUMISTOK_LOCAL") and not app.config.get("TESTING"):
+        from database.migrate import migrate
+        migrate(app.config, create_database=False)
 
 
     # Initialisation des extensions avec l'app Flask
@@ -150,6 +161,7 @@ def create_app(config=None):
     from routes.platform_routes import platform_bp
     from routes.billing_routes import billing_bp
     from routes.staff_billing_routes import staff_billing_bp
+    from routes.sync_routes import sync_bp, reponse_hors_ligne
     
     
     app.register_blueprint(user_bp)
@@ -185,6 +197,11 @@ def create_app(config=None):
     app.register_blueprint(numeros_serie_bp)
     app.register_blueprint(audit_bp)
     app.register_blueprint(platform_bp)
+    # Synchronisation de Lumistok Desktop (/sync/health, schema, pull, push).
+    app.register_blueprint(sync_bp)
+    if app.config.get("LUMISTOK_LOCAL"):
+        # Paiements, envois, IA, support : jamais traités sur l'ordinateur.
+        app.before_request(reponse_hors_ligne)
 
     # Maintenance : tout appel non staff répond 503 {code: "maintenance"} (la
     # connexion, /platform/status et le webhook de paiement restent ouverts).
