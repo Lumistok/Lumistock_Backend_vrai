@@ -6,7 +6,7 @@ Chaque droit du CATALOGUE a :
   ceux qui ont un écran pour s'en servir.
 
 L'admin a toujours tous les droits (il ne peut pas se bloquer lui-même), et
-le staff Lumistock aussi. Les choix de l'admin sont enregistrés dans le
+le staff Lumistok aussi. Les choix de l'admin sont enregistrés dans le
 magasin (`permissions_roles` : {droit: [rôles]}) ; un droit absent garde sa
 valeur par défaut, ce qui permet d'en ajouter de nouveaux sans migration.
 """
@@ -47,7 +47,7 @@ _CATALOGUE = [
      "Mettre un client à la corbeille ou le restaurer.", ("admin",), ("manager",)),
     ("clients.retirer_avance", "clients", "Rendre l'avance d'un client",
      "Retirer de l'argent de l'avance (compte) d'un client.", ("admin",), ("manager",)),
-    ("clients.dette_ouverture", "clients", "Modifier une dette d'avant Lumistock",
+    ("clients.dette_ouverture", "clients", "Modifier une dette d'avant Lumistok",
      "Corriger ou supprimer la dette d'ouverture d'un client. Sans ce droit, on peut seulement la saisir "
      "une première fois.", ("admin", "manager"), ("manager", "gerant")),
 

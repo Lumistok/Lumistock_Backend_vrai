@@ -1,5 +1,5 @@
 # routes/assistant_routes.py
-"""Chat du site public avec Nansé, l'assistante Lumistock.
+"""Chat du site public avec Nansé, l'assistante Lumistok.
 
 Visiteur (public, jeton secret dans l'en-tête X-Assistant-Jeton) :
   POST /assistant/conversations                   démarrer (nom, email)

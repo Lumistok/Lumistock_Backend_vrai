@@ -27,7 +27,7 @@ def staff(app):
         for table in ("magasin", "users"):
             db.tables[table].delete_many({})
         staff_id = str(db.tables.users.insert_one({
-            "name": "Staff", "first_name": "Test", "email": "staff@lumistock.test", "role": "staff",
+            "name": "Staff", "first_name": "Test", "email": "staff@lumistok.test", "role": "staff",
             "is_active": True, "created_at": datetime.utcnow(),
         }).inserted_id)
     return {"Authorization": f"Bearer {generate_token(user_id=staff_id, role='staff')}"}

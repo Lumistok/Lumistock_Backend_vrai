@@ -9,7 +9,7 @@ from tests.integration.test_auth import MOT_DE_PASSE
 MESSAGE = {
     "nom": "Awa Mballa", "email": "Awa@Exemple.cm", "telephone": "+237 6 90 12 34 56",
     "entreprise": "Quincaillerie du Marché", "sujet": "tarifs",
-    "message": "Bonjour, combien coûte Lumistock pour deux caissiers ?", "consentement": True,
+    "message": "Bonjour, combien coûte Lumistok pour deux caissiers ?", "consentement": True,
 }
 
 

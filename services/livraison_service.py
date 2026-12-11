@@ -22,7 +22,7 @@ from utils.dates import iso_utc, utc_naif
 
 
 DETTE_ANCIENNE_REFUSEE = (
-    "La dette d'avant Lumistock ne s'ajoute plus à une vente (elle serait comptée deux fois) : "
+    "La dette d'avant Lumistok ne s'ajoute plus à une vente (elle serait comptée deux fois) : "
     "enregistrez-la une seule fois sur la fiche du client (« Dette d'ouverture »), "
     "puis encaissez ses versements avec « Encaisser un règlement »."
 )
@@ -84,7 +84,7 @@ def creer_livraison(data, vendeur_role=None, session_caisse_id=None, caissier_id
     erreur_serie = _refus_articles_suivis_gerant(validated_data["produits"])
     if erreur_serie:
         return erreur_serie
-    # La dette d'avant Lumistock se gère sur le compte du client, plus dans une vente.
+    # La dette d'avant Lumistok se gère sur le compte du client, plus dans une vente.
     if float(validated_data.get("dette_ancienne", 0) or 0) > 0:
         return {"error": DETTE_ANCIENNE_REFUSEE}, 400
     validated_data["dette_ancienne"] = 0.0
@@ -375,7 +375,7 @@ def creer_livraison_by_manager(data, vendeur_role=None, session_caisse_id=None, 
     erreur_lignes = valider_lignes_vente(validated_data["produits"])
     if erreur_lignes:
         return {"error": erreur_lignes[0]}, erreur_lignes[1]
-    # La dette d'avant Lumistock se gère sur le compte du client, plus dans une vente.
+    # La dette d'avant Lumistok se gère sur le compte du client, plus dans une vente.
     if float(validated_data.get("dette_ancienne", 0) or 0) > 0:
         return {"error": DETTE_ANCIENNE_REFUSEE}, 400
     validated_data["dette_ancienne"] = 0.0

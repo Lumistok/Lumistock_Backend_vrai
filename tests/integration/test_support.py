@@ -1,4 +1,4 @@
-"""Support interne entre l'administrateur d'un magasin et le staff Lumistock."""
+"""Support interne entre l'administrateur d'un magasin et le staff Lumistok."""
 from datetime import datetime, timedelta
 from unittest.mock import patch
 

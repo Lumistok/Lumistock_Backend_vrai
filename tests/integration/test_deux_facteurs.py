@@ -16,7 +16,7 @@ def _activer(client):
     r = client.post("/auth/2fa/initialiser", headers=h)
     assert r.status_code == 200
     secret = r.get_json()["secret"]
-    assert r.get_json()["uri"].startswith("otpauth://totp/Lumistock:admin%40test.com?secret=")
+    assert r.get_json()["uri"].startswith("otpauth://totp/Lumistok:admin%40test.com?secret=")
     r = client.post("/auth/2fa/activer", json={"code": _code(secret)}, headers=h)
     assert r.status_code == 200, r.get_json()
     return h, secret, r.get_json()["codes_secours"]

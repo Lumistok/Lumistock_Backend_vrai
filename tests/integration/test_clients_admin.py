@@ -146,7 +146,7 @@ def test_ancien_client_autres_renomme_en_client_divers(client, app, magasins):
     with app.app_context():
         db.tables.clients.delete_many({"magasin_id": ObjectId(a["magasin"]), "nom": {"$in": ["Autres", "Client divers"]}})
         ancien = str(db.tables.clients.insert_one({
-            "nom": "Autres", "telephone": "00000000", "email": "autres@lumistock.com",
+            "nom": "Autres", "telephone": "00000000", "email": "autres@lumistok.com",
             "magasin_id": ObjectId(a["magasin"]), "montant_en_caisse": 0.0, "created_at": datetime.utcnow()}).inserted_id)
         assert ClientModel.get_or_create_default_client(a["magasin"]) == ancien
         assert db.tables.clients.find_one({"_id": ObjectId(ancien)})["nom"] == "Client divers"

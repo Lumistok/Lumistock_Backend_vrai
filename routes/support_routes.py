@@ -1,5 +1,5 @@
 # routes/support_routes.py
-"""Support interne entre les administrateurs de magasin et le staff Lumistock.
+"""Support interne entre les administrateurs de magasin et le staff Lumistok.
 
 Mêmes routes pour les deux côtés (le service limite un administrateur à ses
 propres conversations) :

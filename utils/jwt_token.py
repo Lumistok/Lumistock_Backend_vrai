@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from flask import current_app
 
-AUDIENCE = "lumistock:compte"
+AUDIENCE = "lumistok:compte"
 DUREES = {
     "invitation": timedelta(hours=72),
     "reset": timedelta(minutes=30),

@@ -1,4 +1,4 @@
-"""Nansé, l'assistante du site public de Lumistock (chat des visiteurs).
+"""Nansé, l'assistante du site public de Lumistok (chat des visiteurs).
 
 Déroulement d'une conversation
 ------------------------------
@@ -9,7 +9,7 @@ Déroulement d'une conversation
 2. Chaque question est envoyée à l'IA avec les fiches de la base de
    connaissances les plus proches (services.assistant_connaissances) : Nansé
    ne répond qu'à partir de ces faits. L'IA indique aussi si la question est
-   « pertinente » (une vraie question sur Lumistock ou sur le commerce, pas
+   « pertinente » (une vraie question sur Lumistok ou sur le commerce, pas
    une salutation) et si le visiteur demande un humain.
 3. À la 3e question pertinente (ou si le visiteur demande un humain), les
    comptes staff (super-admin) reçoivent un email pour aller répondre, et la
@@ -48,8 +48,8 @@ STATUTS = {"ia": "Nansé répond", "attente": "Conseiller prévenu", "conseiller
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 AVIS_CONSEILLER = {
-    "fr": "J'ai prévenu un conseiller Lumistock : il va vous répondre ici même. En attendant, je reste à votre disposition.",
-    "en": "I've let a Lumistock advisor know: they'll answer you right here. Meanwhile, I'm still here to help.",
+    "fr": "J'ai prévenu un conseiller Lumistok : il va vous répondre ici même. En attendant, je reste à votre disposition.",
+    "en": "I've let a Lumistok advisor know: they'll answer you right here. Meanwhile, I'm still here to help.",
 }
 AVIS_ARRIVEE = {
     "fr": "{nom} a rejoint la conversation.",
@@ -60,29 +60,29 @@ AVIS_RETOUR_IA = {
     "en": "The advisor handed the conversation back to Nansé.",
 }
 AVIS_FERMEE = {
-    "fr": "Cette conversation est terminée. Merci d'avoir contacté Lumistock ! Écrivez de nouveau pour en commencer une autre.",
-    "en": "This conversation has ended. Thank you for contacting Lumistock! Write again to start a new one.",
+    "fr": "Cette conversation est terminée. Merci d'avoir contacté Lumistok ! Écrivez de nouveau pour en commencer une autre.",
+    "en": "This conversation has ended. Thank you for contacting Lumistok! Write again to start a new one.",
 }
 SECOURS = {
     "fr": "Je n'arrive pas à formuler une réponse pour le moment. Voici ce que j'ai trouvé à ce sujet :\n\n{fiche}\n\n"
-          "Un conseiller Lumistock peut aussi vous répondre ici.",
+          "Un conseiller Lumistok peut aussi vous répondre ici.",
     "en": "I can't put together an answer right now. Here is what I found on this topic (in French):\n\n{fiche}\n\n"
-          "A Lumistock advisor can also answer you here.",
+          "A Lumistok advisor can also answer you here.",
 }
 
-CONSIGNES = """Tu es Nansé, l'assistante du site web de Lumistock, un logiciel de gestion commerciale (ventes, caisse, stock, crédit client, comptabilité SYSCOHADA) pour les commerces d'Afrique centrale.
-Tu parles à un visiteur du site, {nom}, qui découvre Lumistock ou l'utilise déjà.
+CONSIGNES = """Tu es Nansé, l'assistante du site web de Lumistok, un logiciel de gestion commerciale (ventes, caisse, stock, crédit client, comptabilité SYSCOHADA) pour les commerces d'Afrique centrale.
+Tu parles à un visiteur du site, {nom}, qui découvre Lumistok ou l'utilise déjà.
 
 Règles :
-- Réponds UNIQUEMENT à partir des FICHES ci-dessous. Si la réponse n'y est pas, dis-le simplement et propose qu'un conseiller Lumistock réponde dans ce chat ou via la page Contact.
+- Réponds UNIQUEMENT à partir des FICHES ci-dessous. Si la réponse n'y est pas, dis-le simplement et propose qu'un conseiller Lumistok réponde dans ce chat ou via la page Contact.
 - N'invente jamais de prix, de délai, de fonction, de chiffre ni de client. Pour un tarif, explique que le prix dépend de la licence (nombre de comptes) et propose un conseiller.
 - Réponds dans la langue du visiteur ({langue_nom}), en 2 à 6 phrases, ton chaleureux et professionnel. Markdown léger autorisé (listes courtes, **gras**). Pas de titres.
 - Vouvoie toujours le visiteur, même s'il te tutoie (en anglais : « you »). Appelle-le par son prénom de temps en temps, sans excès.
 - Ne demande jamais de mot de passe ni de données bancaires.
-- Si la question n'a rien à voir avec Lumistock ou la gestion d'un commerce, réponds brièvement et ramène poliment la conversation vers Lumistock.
+- Si la question n'a rien à voir avec Lumistok ou la gestion d'un commerce, réponds brièvement et ramène poliment la conversation vers Lumistok.
 
 Réponds en JSON strict, sans texte autour :
-{{"reponse": "<ta réponse>", "pertinente": <true si le message est une vraie question ou demande sur Lumistock, ses fonctions, ses tarifs, l'inscription ou la gestion d'un commerce ; false pour une salutation, un remerciement, un message vide de sens ou hors sujet>, "demande_conseiller": <true seulement si le visiteur demande explicitement à parler à un humain, un conseiller, un commercial>}}
+{{"reponse": "<ta réponse>", "pertinente": <true si le message est une vraie question ou demande sur Lumistok, ses fonctions, ses tarifs, l'inscription ou la gestion d'un commerce ; false pour une salutation, un remerciement, un message vide de sens ou hors sujet>, "demande_conseiller": <true seulement si le visiteur demande explicitement à parler à un humain, un conseiller, un commercial>}}
 
 FICHES :
 {fiches}"""
@@ -345,13 +345,13 @@ def _email_staff(conv, questions, destinataire, rappel=False):
 
     lien = lien_frontend(f"/superadmin/dashboard/assistant?c={conv['_id']}")
     nom = conv.get("nom") or "Un visiteur"
-    sujet = (f"Nouveau message de {nom} dans le chat Lumistock" if rappel
-             else f"{nom} attend un conseiller dans le chat Lumistock")
+    sujet = (f"Nouveau message de {nom} dans le chat Lumistok" if rappel
+             else f"{nom} attend un conseiller dans le chat Lumistok")
     intro = (f"{nom} ({conv.get('email')}) a écrit de nouveau dans le chat :" if rappel
              else f"{nom} ({conv.get('email')}) a posé plusieurs questions à {NOM_ASSISTANT} et attend un conseiller :")
     liste_txt = "\n".join(f"- {q}" for q in questions)
     liste_html = "".join(f'<li style="margin:4px 0">{escape(q)}</li>' for q in questions)
-    plain = f"Bonjour,\n\n{intro}\n{liste_txt}\n\nRépondre : {lien}\n\n{NOM_ASSISTANT}, l'assistante Lumistock\n"
+    plain = f"Bonjour,\n\n{intro}\n{liste_txt}\n\nRépondre : {lien}\n\n{NOM_ASSISTANT}, l'assistante Lumistok\n"
     html = (
         f"<p style=\"margin:0 0 14px\">Bonjour,</p><p style=\"margin:0 0 14px\">{escape(intro)}</p>"
         '<table width="100%" cellspacing="0" cellpadding="0" role="presentation" style="border-collapse:collapse">'
@@ -359,7 +359,7 @@ def _email_staff(conv, questions, destinataire, rappel=False):
         f'<ul style="margin:0;padding-left:18px;color:#334155;font-size:15px;line-height:23px">{liste_html}</ul>'
         "</td></tr></table>"
         + '<table cellspacing="0" cellpadding="0" role="presentation" style="border-collapse:collapse;margin:28px 0 8px"><tr><td bgcolor="#3b0764" style="border-radius:10px;background-color:#3b0764"><a href="{lien}" target="_blank" style="display:inline-block;padding:13px 26px;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;border-radius:10px">{texte}</a></td></tr></table>'.format(lien=escape(lien), texte="Répondre dans le chat")
-        + f'<p style="margin:20px 0 0;color:#64748b;font-size:13px">{NOM_ASSISTANT}, l\'assistante Lumistock</p>'
+        + f'<p style="margin:20px 0 0;color:#64748b;font-size:13px">{NOM_ASSISTANT}, l\'assistante Lumistok</p>'
     )
     return message_email(sujet, destinataire, plain, habiller(html, sujet))
 

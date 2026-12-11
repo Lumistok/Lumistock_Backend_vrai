@@ -499,7 +499,7 @@ TYPES_QUARTIER = ("suburb", "neighbourhood", "quarter", "city_district", "boroug
 # localités, hameaux ou villages rattachés.
 TYPES_LISTE = TYPES_QUARTIER + ("locality", "hamlet", "village")
 TYPES_VILLE = ("city", "town", "village", "municipality")
-OSM_USER_AGENT = "Lumistock/1.0 (configuration des magasins)"
+OSM_USER_AGENT = "Lumistok/1.0 (configuration des magasins)"
 OSM_TIME_BUDGET = 20  # secondes maximum par recherche
 OSM_FAILURE_TTL = 20  # secondes avant qu'une demande retente directement
 DELAIS_REPRISE = (20, 60, 180, 600)  # reprises automatiques en arrière-plan

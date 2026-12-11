@@ -66,10 +66,10 @@ def test_trois_questions_pertinentes_puis_conseiller(client, app, setup_auth):
         assert data["nouveaux"][1]["auteur_nom"] == "Nansé" and data["statut"] == "ia"
 
         ia.return_value = _ia("Le tarif dépend de la licence.")
-        _ecrire(client, conv_id, h, "Combien coûte Lumistock pour deux caissiers ?")
+        _ecrire(client, conv_id, h, "Combien coûte Lumistok pour deux caissiers ?")
         _ecrire(client, conv_id, h, "Est-ce que je peux reprendre les dettes de mon cahier ?")
         assert not envoi.called
-        r = _ecrire(client, conv_id, h, "Lumistock gère-t-il Orange Money ?")
+        r = _ecrire(client, conv_id, h, "Lumistok gère-t-il Orange Money ?")
         data = r.get_json()
         assert data["statut"] == "attente"
         assert data["nouveaux"][-1]["auteur"] == "systeme"
@@ -126,7 +126,7 @@ def test_sans_ia_configuree_la_base_de_connaissances_repond(client, app, setup_a
     _vider(app)
     conv_id, h = _demarrer(client)
     with patch("services.assistant_service.appeler_ia", side_effect=IANonConfiguree()):
-        data = _ecrire(client, conv_id, h, "Est-ce que Lumistock gère Orange Money et MTN MoMo ?").get_json()
+        data = _ecrire(client, conv_id, h, "Est-ce que Lumistok gère Orange Money et MTN MoMo ?").get_json()
     reponse = data["nouveaux"][1]
     assert reponse["auteur"] == "ia" and "MTN MoMo" in reponse["texte"]
     assert data["nouveaux"][0]["pertinente"] is True

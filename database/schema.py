@@ -78,7 +78,7 @@ FIELDS = {
     # Impôts : reversements de TVA et paiements de l'impôt sur le résultat.
     "operations_fiscales": "magasin_id type periode montant date_operation mode_paiement reference note cree_par",
     # Dette d'ouverture : ce qu'un client devait avant l'installation de
-    # Lumistock (cahier de crédit), soldée par ses règlements.
+    # Lumistok (cahier de crédit), soldée par ses règlements.
     "dettes_ouverture": "magasin_id client_id montant montant_paye date_origine note cree_par paiements",
     # Messages du formulaire de contact du site public, traités par le staff.
     "messages_contact": "nom email telephone entreprise sujet message statut lu note reponses ip traite_par traite_le",
@@ -93,7 +93,7 @@ FIELDS = {
     ),
     "assistant_messages": "conversation_id auteur auteur_nom staff_id texte pertinente sources",
     # Support interne : conversations entre l'administrateur d'un magasin et le
-    # staff Lumistock (super-admin) ; chacun peut ouvrir une conversation.
+    # staff Lumistok (super-admin) ; chacun peut ouvrir une conversation.
     "support_conversations": (
         "magasin_id admin_id admin_nom magasin_nom sujet statut initie_par staff_id staff_nom "
         "non_lus_admin non_lus_staff dernier_message vu_admin_le vu_staff_le notifie_admin_le notifie_staff_le"

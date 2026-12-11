@@ -669,7 +669,7 @@ def _bilan(ctx, fin, reglages, soldes_tresorerie):
     # Actif et passif circulants
     stock = ctx.stock_a(fin)
     creances = sum(v["reste"] for v in ctx.ventes if v["date"] and v["date"] <= fin)
-    # Dettes d'avant Lumistock : créance dès leur saisie (la contrepartie est
+    # Dettes d'avant Lumistok : créance dès leur saisie (la contrepartie est
     # dans la situation nette d'ouverture, calculée par différence).
     from services.compte_client_service import creances_ouverture_au
     creances += creances_ouverture_au(ctx.magasin_id, fin)
@@ -1001,14 +1001,14 @@ def journal(magasin_id, debut, fin):
             ecrire(quand, code, o["facture"], f"Remboursement {o['facture']} – {o['client']}",
                    [("411", o["montant"], 0), (compte, 0, o["montant"])], ref)
 
-    # Dettes d'avant Lumistock : créance client ouverte contre la situation
+    # Dettes d'avant Lumistok : créance client ouverte contre la situation
     # nette d'ouverture, à la date de leur saisie.
     for d in db.tables.dettes_ouverture.find({"magasin_id": ObjectId(magasin_id), "deleted_at": {"$exists": False}}):
         quand = heure_locale(d.get("created_at"))
         if quand and debut <= quand <= fin and _num(d.get("montant")):
             from models.client_model import ClientModel
             client = ClientModel.get_client_by_id(d.get("client_id")) or {}
-            ecrire(quand, "OD", "Dette d'ouverture", f"Dette d'avant Lumistock – {client.get('nom') or 'Client'}",
+            ecrire(quand, "OD", "Dette d'ouverture", f"Dette d'avant Lumistok – {client.get('nom') or 'Client'}",
                    [("411", _num(d.get("montant")), 0), ("109", 0, _num(d.get("montant")))], f"ouverture:{d['_id']}")
 
     for m in ctx.comptes_clients_entre(debut, fin):

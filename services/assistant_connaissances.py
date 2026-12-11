@@ -1,6 +1,6 @@
 """Base de connaissances de Nansé, l'assistante du site public.
 
-Chaque fiche décrit une fonction réelle de Lumistock (mêmes faits que le site
+Chaque fiche décrit une fonction réelle de Lumistok (mêmes faits que le site
 public, frontend/src/Modules/Public/site.ts). Pour répondre à une question,
 l'assistante cherche d'abord les fiches les plus proches (``chercher``) et ne
 répond qu'à partir de celles-ci : elle n'invente ni prix, ni délai, ni
@@ -14,9 +14,9 @@ from rapidfuzz import fuzz
 FICHES = [
     {
         "id": "presentation",
-        "titre": "Qu'est-ce que Lumistock ?",
-        "mots": "lumistock logiciel presentation quoi c'est application gestion commerciale",
-        "texte": "Lumistock est un logiciel de gestion commerciale pour les commerces du monde entier : "
+        "titre": "Qu'est-ce que Lumistok ?",
+        "mots": "lumistok logiciel presentation quoi c'est application gestion commerciale",
+        "texte": "Lumistok est un logiciel de gestion commerciale pour les commerces du monde entier : "
                  "ventes, caisse, stock, crédit client, messagerie SMS/email, comptabilité SYSCOHADA, rapports et "
                  "assistant IA. Il s'utilise sur ordinateur, tablette et téléphone, en français, anglais, espagnol, "
                  "allemand, chinois et arabe. Il convient aux boutiques, quincailleries, supermarchés, grossistes, "
@@ -35,10 +35,10 @@ FICHES = [
         "id": "tarifs",
         "titre": "Tarifs et licence",
         "mots": "prix tarif cout combien payer abonnement licence offre devis gratuit essai mensuel",
-        "texte": "Lumistock n'affiche pas de prix public. Le tarif dépend de la licence, c'est-à-dire du nombre de "
+        "texte": "Lumistok n'affiche pas de prix public. Le tarif dépend de la licence, c'est-à-dire du nombre de "
                  "comptes : managers, gérants et caissiers ; l'administrateur du magasin est toujours inclus. Tous les "
                  "modules sont inclus dans chaque offre, sans option payante. Pour obtenir un tarif : page Contact "
-                 "(sujet « Tarifs et licence ») ou un conseiller Lumistock. Ne jamais donner de montant.",
+                 "(sujet « Tarifs et licence ») ou un conseiller Lumistok. Ne jamais donner de montant.",
     },
     {
         "id": "inscription",
@@ -46,7 +46,7 @@ FICHES = [
         "mots": "inscription inscrire creer magasin compte commencer demarrer validation valider combien de temps etapes",
         "texte": "Trois étapes : 1) inscrire le magasin sur la page « Créer mon magasin » (nom, activité, email, "
                  "téléphone, pays, ville, quartier, puis l'administrateur, puis facultativement les informations "
-                 "légales et le logo) ; 2) l'équipe Lumistock vérifie et valide la demande, puis l'administrateur "
+                 "légales et le logo) ; 2) l'équipe Lumistok vérifie et valide la demande, puis l'administrateur "
                  "reçoit un email avec un lien pour choisir son mot de passe ; 3) ajouter ou importer ses articles, "
                  "inviter son équipe, ouvrir la caisse. Aucun délai de validation précis n'est garanti.",
     },
@@ -61,7 +61,7 @@ FICHES = [
         "id": "appareils",
         "titre": "Appareils et langues",
         "mots": "telephone tablette ordinateur installer navigateur mobile android application langue anglais francais",
-        "texte": "Lumistock s'utilise sur ordinateur, tablette et téléphone, avec le même compte et les mêmes "
+        "texte": "Lumistok s'utilise sur ordinateur, tablette et téléphone, avec le même compte et les mêmes "
                  "données sur chaque appareil. Chaque utilisateur choisit sa langue à tout moment : français, anglais, "
                  "espagnol, allemand, chinois ou arabe.",
     },
@@ -80,7 +80,7 @@ FICHES = [
         "id": "caisse",
         "titre": "Caisse (point de vente)",
         "mots": "caisse caissier comptoir point de vente ticket imprimante thermique code barre scanner session fond ecart",
-        "texte": "Écran de vente rapide : recherche par nom ou lecteur de codes-barres (Lumistock peut générer les "
+        "texte": "Écran de vente rapide : recherche par nom ou lecteur de codes-barres (Lumistok peut générer les "
                  "codes), client de passage ou enregistré, monnaie à rendre calculée, ticket 80 mm pour imprimante "
                  "thermique. Chaque caissier a son compte et sa session de caisse : fond d'ouverture, espèces "
                  "comptées à la fermeture, écart enregistré. Plusieurs caissiers en même temps (selon la licence). "
@@ -92,14 +92,14 @@ FICHES = [
         "titre": "Mobile money",
         "mots": "orange money mtn momo mobile money paiement electronique",
         "texte": "Orange Money et MTN MoMo sont des modes de paiement enregistrés à côté des espèces, de la banque et "
-                 "du chèque. Le paiement lui-même se fait sur le téléphone du client : Lumistock enregistre "
+                 "du chèque. Le paiement lui-même se fait sur le téléphone du client : Lumistok enregistre "
                  "l'encaissement, le suit dans la trésorerie et permet le rapprochement du relevé mobile money.",
     },
     {
         "id": "credit_client",
         "titre": "Clients et crédit",
         "mots": "client dette credit cahier reglement avance impaye recouvrer debiteur abandon",
-        "texte": "Fiche client (nom, téléphone, email, ville, quartier). La dette d'avant Lumistock (cahier de crédit) "
+        "texte": "Fiche client (nom, téléphone, email, ville, quartier). La dette d'avant Lumistok (cahier de crédit) "
                  "se saisit sur la fiche. Un règlement solde d'abord cette dette, puis les ventes impayées les plus "
                  "anciennes ; le surplus devient une avance sur le compte du client. Un petit reste peut être "
                  "abandonné avec validation d'un responsable. Le tableau de bord liste les débiteurs et les clients "
@@ -220,11 +220,11 @@ FICHES = [
     },
     {
         "id": "contact",
-        "titre": "Contacter Lumistock",
+        "titre": "Contacter Lumistok",
         "mots": "contact contacter telephone email joindre demonstration demo rendez-vous support aide humain conseiller",
         "texte": "Page Contact du site (formulaire, réponse par email), téléphone +237 695 683 485. Une démonstration "
-                 "se demande par le formulaire de contact (sujet « Découvrir Lumistock / démonstration »). Dans ce "
-                 "chat, un conseiller Lumistock peut aussi reprendre la conversation.",
+                 "se demande par le formulaire de contact (sujet « Découvrir Lumistok / démonstration »). Dans ce "
+                 "chat, un conseiller Lumistok peut aussi reprendre la conversation.",
     },
 ]
 

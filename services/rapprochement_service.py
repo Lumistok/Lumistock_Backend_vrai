@@ -1,6 +1,6 @@
 # services/rapprochement_service.py
 """Rapprochement bancaire : comparer le relevé de la banque (ou du compte
-mobile money) aux opérations enregistrées dans Lumistock.
+mobile money) aux opérations enregistrées dans Lumistok.
 
 Chaque ligne du relevé est rapprochée d'une ou plusieurs opérations de
 l'application sur le même compte (paiements clients, charges, règlements

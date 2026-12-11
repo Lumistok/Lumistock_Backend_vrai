@@ -27,7 +27,7 @@ from bson import ObjectId
 
 from extensions import db
 
-EMETTEUR = "Lumistock"
+EMETTEUR = "Lumistok"
 PERIODE = 30
 CHIFFRES = 6
 TOLERANCE = 1  # pas de 30 s acceptés avant/après (décalage d'horloge du téléphone)

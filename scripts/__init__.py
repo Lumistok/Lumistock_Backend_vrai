@@ -1,1 +1,1 @@
-"""Commandes d'administration du backend Lumistock."""
+"""Commandes d'administration du backend Lumistok."""

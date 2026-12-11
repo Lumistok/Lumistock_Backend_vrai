@@ -1,4 +1,4 @@
-"""Initialisation et vérification du schéma SQL de Lumistock.
+"""Initialisation et vérification du schéma SQL de Lumistok.
 
 Le backend conserve volontairement les noms historiques de l'API, notamment
 ``_id`` et les références en ``ObjectId``. Cette migration ne renomme donc
@@ -126,7 +126,7 @@ def migrate(config, create_database=True):
                 text("UPDATE clients SET nom = :nouveau WHERE nom = :ancien "
                      "AND (telephone = :telephone OR email = :email)"),
                 {"nouveau": "Client divers", "ancien": "Autres",
-                 "telephone": "00000000", "email": "autres@lumistock.com"},
+                 "telephone": "00000000", "email": "autres@lumistok.com"},
             )
 
             semer_plans(connection)
@@ -144,7 +144,7 @@ def migrate(config, create_database=True):
                         "store_profile": "international company and contact fields added additively",
                         "comptabilite": "supplier invoices, bank statements and closed fiscal years",
                         "caisse": "cashier role and cash register sessions (sessions_caisse)",
-                        "dettes_ouverture": "customer debts recorded before Lumistock (dettes_ouverture)",
+                        "dettes_ouverture": "customer debts recorded before Lumistok (dettes_ouverture)",
                         "deux_facteurs": "optional two-factor authentication (TOTP secret, recovery codes)",
                         "messages_contact": "public contact form messages handled by staff",
                         "audit_plateforme": "audit log (audit_logs) and platform settings (platform_settings)",

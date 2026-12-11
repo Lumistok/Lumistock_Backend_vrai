@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sauvegarde complète de Lumistock : base MySQL/MariaDB, pièces justificatives
+# Sauvegarde complète de Lumistok : base MySQL/MariaDB, pièces justificatives
 # (private/) et images (uploads/). Une archive datée par exécution, les plus
 # anciennes sont supprimées après RETENTION_JOURS.
 #
@@ -41,7 +41,7 @@ echo "[$(date '+%F %T')] Sauvegarde de la base $BASE…"
 MYSQL_PWD="${MYSQL_PASSWORD:-}" mysqldump --host="$HOTE" --port="$PORT" --user="$UTILISATEUR" \
   --single-transaction --routines --triggers --default-character-set=utf8mb4 "$BASE" > "$TRAVAIL/base.sql"
 
-ARCHIVE="$DESTINATION/lumistock_$HORODATAGE.tar.gz"
+ARCHIVE="$DESTINATION/lumistok_$HORODATAGE.tar.gz"
 DOSSIERS=()
 for d in private uploads; do
   [ -d "$d" ] && DOSSIERS+=("$d")
@@ -49,5 +49,5 @@ done
 tar -czf "$ARCHIVE" -C "$TRAVAIL" base.sql -C "$BACKEND" "${DOSSIERS[@]}"
 chmod 600 "$ARCHIVE"  # contient les données clients et les justificatifs
 
-find "$DESTINATION" -name 'lumistock_*.tar.gz' -mtime +"$RETENTION_JOURS" -delete
+find "$DESTINATION" -name 'lumistok_*.tar.gz' -mtime +"$RETENTION_JOURS" -delete
 echo "[$(date '+%F %T')] Archive créée : $ARCHIVE ($(du -h "$ARCHIVE" | cut -f1))"

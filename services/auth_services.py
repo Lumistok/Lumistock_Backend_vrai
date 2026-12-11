@@ -199,7 +199,7 @@ def _serialiseur_2fa():
     # Jeton signé, distinct d'un JWT : il ne donne accès à aucune route.
     from itsdangerous import URLSafeTimedSerializer
     return URLSafeTimedSerializer(current_app.config["SECRET_KEY"] or current_app.config["JWT_SECRET_KEY"],
-                                  salt="lumistock-connexion-2fa")
+                                  salt="lumistok-connexion-2fa")
 
 
 def login_deux_facteurs(jeton, code):

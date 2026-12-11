@@ -1,4 +1,4 @@
-"""Commande d'initialisation/vérification de la base Lumistock.
+"""Commande d'initialisation/vérification de la base Lumistok.
 
 Usage:
     python -m scripts.migrate_database
@@ -13,7 +13,7 @@ from database.migrate import migrate, settings_from_config, verify
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Initialise le schéma SQL Lumistock")
+    parser = argparse.ArgumentParser(description="Initialise le schéma SQL Lumistok")
     parser.add_argument("--check", action="store_true", help="vérifie sans modifier la base")
     args = parser.parse_args()
     config = settings_from_config(Config)

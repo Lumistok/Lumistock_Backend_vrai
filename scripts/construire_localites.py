@@ -44,7 +44,7 @@ SERVEURS = (
     "https://overpass.kumi.systems/api/interpreter",
     "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
 )
-USER_AGENT = "Lumistock/1.0 (liste des villes et quartiers)"
+USER_AGENT = "Lumistok/1.0 (liste des villes et quartiers)"
 TYPES_QUARTIER = ("suburb", "neighbourhood", "quarter", "city_district", "borough")
 TYPES_PROCHES = ("locality", "hamlet", "village", "isolated_dwelling")
 # Rayon de rattachement (km) selon la taille de la ville.

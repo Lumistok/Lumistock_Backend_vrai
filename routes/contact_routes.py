@@ -22,7 +22,7 @@ def _erreur(e):
 @contact_bp.route("", methods=["POST"])
 def envoyer_message():
     """
-    Envoyer un message à l'équipe Lumistock (public)
+    Envoyer un message à l'équipe Lumistok (public)
     ---
     tags:
       - Contact

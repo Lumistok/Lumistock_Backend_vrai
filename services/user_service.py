@@ -280,7 +280,7 @@ def create_caissier(name, first_name, email, magasin_id, telephone=None, gerant_
     if not check_role_limit(magasin_id, "caissier"):
         limite = max_caissiers(magasin)
         return {"error": f"Limite de caissiers atteinte ({limite} autorisé{'s' if limite > 1 else ''} par votre licence). "
-                         "Contactez l'équipe Lumistock pour en ajouter."}, 400
+                         "Contactez l'équipe Lumistok pour en ajouter."}, 400
     if UserModel.find_by_email(email):
         return {"error": "Un compte avec cet email existe déjà."}, 400
     try:

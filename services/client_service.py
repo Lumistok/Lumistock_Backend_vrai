@@ -66,7 +66,7 @@ def dette_client(client_id, magasin_id):
 
 
 def _ajouter_dettes_ouverture(stats, restes, **defaut):
-    """Ajoute à chaque client sa dette d'ouverture (dette d'avant Lumistock).
+    """Ajoute à chaque client sa dette d'ouverture (dette d'avant Lumistok).
 
     Les listes de dettes sont calculées depuis les ventes ; un client qui ne
     doit que sa dette d'ouverture y apparaît aussi.

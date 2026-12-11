@@ -119,9 +119,9 @@ NOMS_RESEAUX = {
 }
 
 # Images jointes aux emails (static/email/) : le logo vient de
-# frontend/src/assets/logo-lumistock.png ; les icônes (rond #3b0764, logo blanc,
+# frontend/src/assets/logo-lumistok.png ; les icônes (rond #3b0764, logo blanc,
 # 64×64 affichées en 32×32) sont celles du pied de page du site public.
-_LOGO = ("logo-lumistock", "logo-lumistock.png")
+_LOGO = ("logo-lumistok", "logo-lumistok.png")
 
 
 @lru_cache(maxsize=None)

@@ -11,7 +11,7 @@ from extensions import db, jwt, mail
 from werkzeug.exceptions import HTTPException
 from bson.errors import InvalidId
 from flasgger import Swagger
-from utils.json_provider import LumistockJSONProvider
+from utils.json_provider import LumistokJSONProvider
 
 
 
@@ -70,7 +70,7 @@ def create_app(config=None):
     """Factory pour créer et configurer l'application Flask."""
     
     app = Flask(__name__, template_folder='templates', static_folder='static')
-    app.json_provider_class = LumistockJSONProvider
+    app.json_provider_class = LumistokJSONProvider
     app.json = app.json_provider_class(app)
     app.config.from_object(Config)
     _fixer_fuseau(app.config.get("APP_TIMEZONE"))

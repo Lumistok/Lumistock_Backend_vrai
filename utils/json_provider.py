@@ -21,7 +21,7 @@ def _repair_legacy_text(value):
         return value
 
 
-class LumistockJSONProvider(DefaultJSONProvider):
+class LumistokJSONProvider(DefaultJSONProvider):
     """JSON Flask compatible avec les types issus de Mongo et de SQL."""
 
     def default(self, obj):
