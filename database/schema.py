@@ -116,6 +116,9 @@ FIELDS = {
     # Réglages de la plateforme (un seul document) : maintenance, annonce,
     # licence par défaut des nouveaux magasins, blocage à l'expiration.
     "platform_settings": "maintenance annonce licence_defaut enforce_subscription updated_by_id",
+    # Lumistok Desktop : suppressions définitives des lignes synchronisées
+    # (database/sync.py), pour les répercuter sur l'autre côté.
+    "sync_deletions": "table_name row_id magasin_id",
 }
 JSON_FIELDS = set("licence mouvements_stock conditionnements produits paiements avoirs tags lignes pieces_jointes "
                   "rapproche_avec bilan compte_resultat canaux modeles options canaux_envoi client_ids jours resume codes_secours reponses "
@@ -129,7 +132,7 @@ DATE_FIELDS = set((COMMON + " timestamp date_commande date_livraison date_charge
                     "date_operation date_debut date_fin expires_at termine_at envoye_at date_prevue prochaine_execution "
                     "derniere_execution ouverte_le fermee_le date_origine active_le traite_le notifie_le derniere_activite "
                     "vu_par_visiteur_le vu_admin_le vu_staff_le notifie_admin_le notifie_staff_le date_entree date_sortie").split())
-INDEX_FIELDS = {"email", "role", "country_code", "code_barre", "deleted_at", "created_at", "date_livraison", "date_charge",
+INDEX_FIELDS = {"email", "role", "country_code", "code_barre", "deleted_at", "created_at", "updated_at", "date_livraison", "date_charge",
                 "numero_serie", "action"}
 
 

@@ -7,16 +7,18 @@ contracts and business services stable during the database transition.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from datetime import datetime
 from types import SimpleNamespace
 
 from bson import ObjectId
 from flask import current_app, g, request
-from sqlalchemy import create_engine, select, and_, inspect
+from sqlalchemy import create_engine, select, and_, inspect, event
 from sqlalchemy.engine import URL
 from sqlalchemy.pool import StaticPool
 
 from database.schema import metadata, tables
 from database.codec import to_row, from_row
+from database.sync import noter_suppression
 from database.query import (
     matches, get_path, set_path, unset_path, sort_documents, project, aggregate,
 )
@@ -32,6 +34,42 @@ def sans_transaction(fn):
     """
     fn._sans_transaction = True
     return fn
+
+
+def _horodater(values, explicite=False):
+    """Date de dernière modification de la ligne, en UTC, posée à chaque écriture.
+
+    La synchronisation de Lumistok Desktop envoie les lignes modifiées depuis
+    cette date. Une date posée explicitement par l'écriture elle-même est
+    gardée (par exemple une campagne dont on fixe la date de reprise).
+    """
+    if "updated_at" in values and not (explicite and values["updated_at"] is not None):
+        values["updated_at"] = datetime.utcnow()
+    return values
+
+
+def _sqlite_local(engine):
+    """SQLite de Lumistok Desktop : écritures concurrentes sans blocage mutuel.
+
+    - WAL : les lectures ne bloquent pas les écritures (le moteur de
+      synchronisation écrit dans le même fichier) ;
+    - délai d'attente de 30 s quand la base est occupée ;
+    - BEGIN IMMEDIATE : chaque transaction prend le verrou d'écriture dès le
+      début, sinon deux transactions qui lisent puis écrivent échouent
+      (« database is locked ») au lieu d'attendre leur tour.
+    """
+    @event.listens_for(engine, "connect")
+    def _connexion(dbapi_connection, _record):
+        dbapi_connection.isolation_level = None
+        curseur = dbapi_connection.cursor()
+        curseur.execute("PRAGMA journal_mode=WAL")
+        curseur.execute("PRAGMA busy_timeout=30000")
+        curseur.execute("PRAGMA synchronous=NORMAL")
+        curseur.close()
+
+    @event.listens_for(engine, "begin")
+    def _debut(connection):
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
 
 
 def database_url(config):
@@ -55,13 +93,21 @@ class SQLDatabase:
     def init_app(self, app):
         url = database_url(app.config)
         options = {"pool_pre_ping": True, "pool_recycle": 1800}
+        sqlite_local = False
         if str(url).startswith("sqlite"):
-            if not app.config.get("TESTING"):
-                raise ValueError("SQLite is reserved for isolated tests; configure MySQL for the application")
-            options.update(poolclass=StaticPool, connect_args={"check_same_thread": False})
+            if app.config.get("LUMISTOK_LOCAL") and not app.config.get("TESTING"):
+                # Lumistok Desktop : un fichier SQLite, plusieurs fils de waitress.
+                sqlite_local = True
+                options = {"connect_args": {"check_same_thread": False, "timeout": 30}}
+            elif not app.config.get("TESTING"):
+                raise ValueError("SQLite is reserved for isolated tests and Lumistok Desktop (LUMISTOK_LOCAL=1); configure MySQL for the application")
+            else:
+                options.update(poolclass=StaticPool, connect_args={"check_same_thread": False})
         else:
             options["connect_args"] = {"connect_timeout": 5}
         engine = create_engine(url, **options)
+        if sqlite_local:
+            _sqlite_local(engine)
         if engine.dialect.name not in ("mysql", "mariadb", "sqlite"):
             raise ValueError("Lumistok requires MySQL/MariaDB")
         app.extensions["lumistok_sql"] = engine
@@ -275,7 +321,7 @@ class Repository:
         if not ObjectId.is_valid(str(document["_id"])):
             raise ValueError("Identifiers must be 24 hexadecimal characters")
         with self.database.connection(write=True) as connection:
-            connection.execute(self.table.insert().values(**to_row(self.table, document)))
+            connection.execute(self.table.insert().values(**_horodater(to_row(self.table, document), explicite=True)))
         return SimpleNamespace(inserted_id=document["_id"], acknowledged=True)
 
     def insert_many(self, documents):
@@ -317,7 +363,7 @@ class Repository:
             for original in documents:
                 updated = self._updated(original, update)
                 if updated != original:
-                    connection.execute(self.table.update().where(self.table.c._id == str(original["_id"])).values(**to_row(self.table, updated)))
+                    connection.execute(self.table.update().where(self.table.c._id == str(original["_id"])).values(**_horodater(to_row(self.table, updated), explicite=updated.get("updated_at") != original.get("updated_at"))))
                     modified += 1
                 returned = updated if return_document else original
             upserted = None
@@ -325,7 +371,7 @@ class Repository:
                 seed = {k: v for k, v in query.items() if not k.startswith("$") and not isinstance(v, dict)}
                 seed.setdefault("_id", ObjectId())
                 updated = self._updated(seed, update, inserting=True)
-                connection.execute(self.table.insert().values(**to_row(self.table, updated)))
+                connection.execute(self.table.insert().values(**_horodater(to_row(self.table, updated), explicite=True)))
                 upserted = updated["_id"]
                 returned = updated if return_document else None
         return SimpleNamespace(matched_count=len(documents), modified_count=modified, upserted_id=upserted, acknowledged=True), returned
@@ -346,6 +392,7 @@ class Repository:
                 documents = documents[:1]
             if documents:
                 connection.execute(self.table.delete().where(self.table.c._id.in_([str(doc["_id"]) for doc in documents])))
+                noter_suppression(connection, self.table, documents)
         return documents
 
     def delete_one(self, query):

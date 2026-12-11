@@ -28,6 +28,10 @@ _MOTS_DE_PASSE_EXEMPLE = {"", "TON_MOT_DE_PASSE_APPLICATION", "votre_mot_de_pass
 
 def _envoyer(msg, to_email):
     """Envoie un message SMTP. Retourne True si l'email est parti."""
+    if current_app.config.get("LUMISTOK_LOCAL"):
+        # Lumistok Desktop : aucun email depuis l'ordinateur (le serveur s'en charge).
+        current_app.logger.info("Email non envoyé à %s : backend local de Lumistok Desktop.", to_email)
+        return False
     mot_de_passe = (current_app.config.get("EMAIL_HOST_PASSWORD") or "").strip()
     if mot_de_passe in _MOTS_DE_PASSE_EXEMPLE:
         current_app.logger.error(

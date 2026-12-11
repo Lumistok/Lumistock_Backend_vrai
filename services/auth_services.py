@@ -125,7 +125,9 @@ def login_user(email, password):
     # Double authentification activée : le mot de passe ne suffit pas, le
     # serveur demande le code de l'application (étape /auth/login/2fa).
     from services import deux_facteurs_service
-    if deux_facteurs_service.est_active(user["_id"]):
+    # Lumistok Desktop : la passerelle a déjà vérifié le second facteur en
+    # ligne ; le backend local ne le redemande jamais (deux_facteurs n'est pas synchronisé).
+    if not current_app.config.get("LUMISTOK_LOCAL") and deux_facteurs_service.est_active(user["_id"]):
         return jsonify({
             "deux_facteurs_requis": True,
             "jeton_2fa": _serialiseur_2fa().dumps({"u": str(user["_id"]), "tv": int(user.get("token_version", 0) or 0)}),
