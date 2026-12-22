@@ -1,137 +1,38 @@
-# 🛵 Lumistok - Backend de l'application de gestion de Stock
+# Lumistok · API
 
-Bienvenue dans le backend de **Lumistok**, une application intelligente de gestion de stock conçue pour les boutiquiers, magasins et clients. Cette API REST robuste permet la gestion des stock, manageurs, administrateur, des clients, des statistiques commerciales, ainsi que l’analyse des zones de performance.
+API REST de [Lumistok](https://lumistok.com) : stock, ventes, caisse, clients, comptabilité, abonnements et synchronisation de l'application pour ordinateur.
 
----
+**Python 3.10+ · Flask · SQLAlchemy · MySQL / MariaDB** (SQLite dans l'application pour ordinateur)
 
-## 📁 Structure du projet
-
-Lumistok-backend/
-├── app.py # Entrée principale de l’application Flask
-├── config.py # Configuration générale
-├── dockerfile # Dockerfile pour la containerisation
-├── env/ # Environnement virtuel (à ne pas versionner)
-├── extensions.py # Extensions Flask (JWT, Mongo, etc.)
-├── local.yml # Configuration locale MySQL + application
-├── makefile # Commandes make pour le build et le lancement
-├── models/ # Modèles de données via la couche SQL compatible
-├── requirements.txt # Dépendances Python
-├── routes/ # Fichiers de routes Flask (API)
-├── run.py # Script de lancement principa
-├── tests/ # Repertoire contenant les tests unitaires et d'intégration
-├── schemas/ # Schémas de validation (Marshmallow)
-├── services/ # Logique métier (statistiques, traitement, etc.)
-├── uploads/ # Dossier pour les fichiers téléversés
-├── utils/ # Fonctions utilitaires
-└── README.md # Ce fichier
-
-## 🚀 Lancement de l'application
-
-### ▶️ Exécution en local
-
-**Base de données**
-Le backend utilise MySQL/MariaDB. La migration crée les tables et leurs index
-SQL, sans renommer le contrat historique de l'API (`_id` reste `_id`).
-
-````
-2. **Créer et activer l’environnement virtuel**
-```bash
-python3 -m venv env
-source env/bin/activate
-````
-
-3. **Installer les dépendances**
+## Démarrer
 
 ```bash
+python3 -m venv env && source env/bin/activate
 pip install -r requirements.txt
+cp .env.example .env                  # base de données et clés secrètes
+python -m scripts.migrate_database    # crée ou met à jour le schéma
+python run.py                         # http://localhost:3006
 ```
 
-4. **Lancer le serveur**
+Avec Docker : `make build`.
+
+## Tests
 
 ```bash
-python run.py
+python -m pytest --no-cov
 ```
 
-Initialiser ou vérifier le schéma :
+## Structure
 
-```bash
-python -m scripts.migrate_database
-python -m scripts.migrate_database --check
-```
+| Chemin | Contenu |
+|---|---|
+| `routes` | Points d'entrée de l'API |
+| `services` | Règles métier |
+| `models`, `database` | Accès aux données, schéma et synchronisation |
+| `schemas` | Validation des données reçues |
+| `desktop_entry.py` | Serveur local de l'application pour ordinateur |
 
-# ou
+## Dépôts liés
 
-```bash
-flask run
-```
-
-### 🐳 Exécution avec Docker
-
-1.  **Construire et démarrer le conteneur**
-
-```bash
-make build
-```
-
-### 🔒 Authentification & Sécurité
-
-    JWT (JSON Web Tokens) est utilisé pour sécuriser les routes et authentifier les utilisateurs.
-
-    Les utilisateurs peuvent être de différents types : admin, manager, livreur.
-
-📦 Fonctionnalités clés
-
-    📊 Statistiques dynamiques :
-
-        Chiffre d’affaires total
-
-        Nombre total de livraisons
-
-        Nombre de clients uniques
-
-        Nombre de produits différents
-
-        Évolution par période (jour/semaine/mois/année)
-
-        Répartition par zones (villes, quartiers)
-
-    📍 Analyse géographique :
-
-        Zones de vente maximale (top villes/quartiers)
-
-        Répartition des revenus par secteur
-
-🔧 Dépendances principales
-
-    Flask
-
-    Flask-JWT-Extended
-
-    SQLAlchemy
-
-    Marshmallow
-
-    PyYAML
-
-    Docker (optionnel)
-
-    Python 3.10+
-
-🧪 Tests
-
-🧠 Bonnes pratiques
-
-    Toutes les routes sont regroupées dans le dossier routes/.
-
-    La logique métier est séparée dans services/ pour assurer une architecture propre.
-
-    schemas/ permet la validation et sérialisation des données.
-
-    models/ contient les interfaces historiques exposées par la couche SQL.
-
-    utils/ regroupe les fonctions utilitaires réutilisables.
-
-👨‍💻 Auteurs
-
-Un projet conçu avec passion pour une logistique plus fluide et intelligente.
-🌐 Dépôt GitHub
+- [Application](https://github.com/Lumistok/Lumistock_frontend_vrai) (web, Windows et Linux)
+- Site public : [lumistok.com](https://lumistok.com)
