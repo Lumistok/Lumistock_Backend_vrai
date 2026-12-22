@@ -261,11 +261,10 @@ def get_produits_by_magasin_service(magasin_id, filters=None):
         magasin_id = magasin_id["$oid"]
 
     produits = ProduitModel.get_all_by_magasin(magasin_id)
-    # Tri par date de mise à jour, du plus récent au plus ancien
-    produits.sort(
-        key=lambda x: x.get("updated_at") or x.get("created_at"),
-        reverse=True
-    )    
+    # Tri par date de création, du plus récent au plus ancien. Pas par updated_at :
+    # une vente ou un approvisionnement le change, et l'article vendu prendrait
+    # la place des articles qui viennent d'être créés.
+    produits.sort(key=lambda x: x.get("created_at") or datetime.min, reverse=True)
     result = []
 
     for produit in produits:
@@ -310,13 +309,6 @@ def get_produits_by_magasin_service(magasin_id, filters=None):
                 continue
 
         result.append(produit)
-        # retourner les produits par ordre de récent
-    #trier par date de mise à jour
-    result.sort(
-        key=lambda x: x.get("updated_at") or x.get("created_at") or datetime.min,
-        reverse=True
-    )
-    #result.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
 
     return result
 
