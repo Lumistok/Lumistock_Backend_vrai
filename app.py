@@ -202,6 +202,13 @@ def create_app(config=None):
     if app.config.get("LUMISTOK_LOCAL"):
         # Paiements, envois, IA, support : jamais traités sur l'ordinateur.
         app.before_request(reponse_hors_ligne)
+        # Magasin et administrateur créés sur l'ordinateur au premier démarrage.
+        from routes.local_routes import local_bp
+        app.register_blueprint(local_bp)
+        if not app.config.get("TESTING"):
+            from services import compte_local_service
+            with app.app_context():
+                compte_local_service.initialiser()
 
     # Maintenance : tout appel non staff répond 503 {code: "maintenance"} (la
     # connexion, /platform/status et le webhook de paiement restent ouverts).
