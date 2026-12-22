@@ -57,6 +57,11 @@ EN_LIGNE_SEULEMENT = (
 def reponse_hors_ligne():
     """Réponse du backend local pour une route qui reste en ligne."""
     from flask import request as requete
+    # Compte créé sur l'ordinateur, pas encore relié : son mot de passe se change ici.
+    if requete.path == "/auth/change_password":
+        from services import compte_local_service
+        if compte_local_service.actif():
+            return None
     if requete.method != "OPTIONS" and requete.path.startswith(EN_LIGNE_SEULEMENT):
         return jsonify({"msg": "Disponible seulement en ligne", "erreur": "hors_ligne"}), 503
     return None
