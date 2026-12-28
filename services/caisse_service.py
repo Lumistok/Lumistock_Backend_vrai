@@ -41,9 +41,9 @@ _CANONIQUE = {"especes": "cash", "espèces": "cash", "cash": "cash", "om": "om",
 class ErreurCaisse(Exception):
     """Erreur métier renvoyée telle quelle au caissier."""
 
-    def __init__(self, message, statut=400):
+    def __init__(self, message, statut=400, **details):
         super().__init__(message)
-        self.message, self.statut = message, statut
+        self.message, self.statut, self.details = message, statut, details
 
 
 # --------------------------------------------------------------------------- utilitaires
@@ -492,6 +492,23 @@ def apercu(data, user):
 
 
 def vendre(data, user):
+    """Vente au comptoir ; un même panier envoyé deux fois (coupure) n'est enregistré qu'une fois."""
+    from services.cles_ventes import enregistrer_une_fois
+
+    data = dict(data) if isinstance(data, dict) else {}
+    resultat, statut = enregistrer_une_fois(
+        data, user["_id"], user["magasin_id"], lambda: _creer_vente(data, user))
+    if statut != 201:
+        resultat = resultat if isinstance(resultat, dict) else {}
+        erreur = resultat.get("error")
+        if isinstance(erreur, dict):
+            erreur = " ".join(str(m) for v in erreur.values() for m in (v if isinstance(v, list) else [v]))
+        details = {"deja_enregistree": True} if resultat.get("deja_enregistree") else {}
+        raise ErreurCaisse(erreur or "La vente n'a pas pu être enregistrée.", statut, **details)
+    return serialiser_vente(LivraisonModel.get_livraison_by_id(resultat["livraison_id"]))
+
+
+def _creer_vente(data, user):
     from services.livraison_service import creer_livraison_by_manager
 
     session = session_requise(user)
@@ -504,19 +521,11 @@ def vendre(data, user):
         from services.livraison_service import creer_livraison
         propre.pop("manager_id", None)
         propre["livreur_id"] = gerant_id
-        resultat, statut = creer_livraison(
+        return creer_livraison(
             propre, vendeur_role="caissier", session_caisse_id=str(session["_id"]),
             caissier_id=str(user["_id"]), paiement_complet_requis=est_passage)
-    else:
-        resultat, statut = creer_livraison_by_manager(
-            propre, vendeur_role="caissier", session_caisse_id=str(session["_id"]), paiement_complet_requis=est_passage)
-    if statut != 201:
-        erreur = resultat.get("error") if isinstance(resultat, dict) else None
-        if isinstance(erreur, dict):
-            erreur = " ".join(str(m) for v in erreur.values() for m in (v if isinstance(v, list) else [v]))
-        raise ErreurCaisse(erreur or "La vente n'a pas pu être enregistrée.", statut)
-    vente = LivraisonModel.get_livraison_by_id(resultat["livraison_id"])
-    return serialiser_vente(vente)
+    return creer_livraison_by_manager(
+        propre, vendeur_role="caissier", session_caisse_id=str(session["_id"]), paiement_complet_requis=est_passage)
 
 
 def _vente_du_caissier(user, vente_id, inclure_annulees=False):

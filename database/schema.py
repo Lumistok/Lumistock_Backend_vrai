@@ -109,6 +109,9 @@ FIELDS = {
     "financements": (
         "magasin_id type libelle tiers montant interets date_operation mode_paiement emprunt_id note cree_par"
     ),
+    # Clés des ventes déjà reçues (services/cles_ventes.py) : une vente envoyée
+    # deux fois après une coupure n'est enregistrée qu'une fois. Jamais synchronisé.
+    "cles_ventes": "magasin_id user_id vente_id empreinte",
     # Journal d'audit de la plateforme : qui a fait quoi, sur quoi, depuis quelle
     # adresse. Écrit uniquement par services/audit_service.py ; l'API ne le
     # modifie ni ne le supprime jamais.
