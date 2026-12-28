@@ -268,8 +268,9 @@ def creer_retour_livraison(data):
     # Les articles retournés reviennent dans le stock valorisé au coût auquel
     # ils étaient sortis (avant tout mouvement de stock).
     from services import valorisation_service
+    cout_retour = 0.0
     for key, q_retournee in total_retournes.items():
-        valorisation_service.restituer_partiel_ligne(produits_livres_dict[key], q_retournee)
+        cout_retour += valorisation_service.restituer_partiel_ligne(produits_livres_dict[key], q_retournee)
 
     # Même règle que l'annulation : une vente de gérant (même validée ensuite
     # par un manager, qui y inscrit son manager_id) rend le stock au gérant.
@@ -410,10 +411,6 @@ def creer_retour_livraison(data):
     # ✅ montant_total = produits restants + TVA + dette_ancienne (toujours incluse) + frais de retour
     nouveau_montant_total = round(nouveau_montant_produits + nouveau_montant_tva + dette_ancienne + frais_cumules, 2)
 
-    # Coût d'achat des articles retournés (ils reviennent en stock).
-    cout_retour = round(sum(q * float(produits_livres_dict[k].get("prix_achat", 0) or 0)
-                            for k, q in total_retournes.items()), 2)
-
     # Le client avait peut-être payé plus que le nouveau total : ce trop-perçu
     # est « à rembourser ». Il n'est PAS crédité automatiquement sur son compte
     # (sinon un remboursement ultérieur le paierait deux fois) : le
@@ -453,7 +450,7 @@ def creer_retour_livraison(data):
     # Détail comptable du retour (compté à sa date, pas à celle de la vente).
     validated_data['montant_ht'] = round(max(ancien_montant_produits - nouveau_montant_produits, 0), 2)
     validated_data['montant_tva'] = round(max(ancien_montant_tva - nouveau_montant_tva, 0), 2)
-    validated_data['cout_retour'] = cout_retour
+    validated_data['cout_retour'] = round(cout_retour, 2)
     validated_data['retenue_pourcentage'] = float(pourcentage or 0)
     validated_data['frais_retour'] = frais_retour
     validated_data['frais_retour_ht'] = frais_retour_ht
