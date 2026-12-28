@@ -19,7 +19,7 @@ _IMAGE_SIGNATURES = (
 )
 
 
-def _detect_image_format(header):
+def format_image(header):
     for signature, image_format in _IMAGE_SIGNATURES:
         if header.startswith(signature):
             return image_format
@@ -48,7 +48,7 @@ def save_image(file_storage):
 
     header = file_storage.stream.read(16)
     file_storage.stream.seek(0)
-    if _detect_image_format(header) is None:
+    if format_image(header) is None:
         raise ValueError("Le fichier envoyé n'est pas une image valide.")
 
     filename = f"{uuid.uuid4().hex}.{'jpg' if extension == 'jpeg' else extension}"

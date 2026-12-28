@@ -142,6 +142,23 @@ def changer_email(email):
     return {"message": "Email modifié.", "email": email}, 200
 
 
+def enregistrer_mot_de_passe(user_id, mot_de_passe):
+    """Mot de passe d'un compte en ligne, gardé (chiffré) pour ses connexions sans internet.
+
+    Le serveur n'envoie jamais celui des comptes. Les sessions ouvertes le restent."""
+    from models.user_model import UserModel
+
+    user_id = str(user_id or "")
+    compte = db.tables.users.find_one({"_id": ObjectId(user_id)}) if _ID.fullmatch(user_id) else None
+    if not compte or not isinstance(mot_de_passe, str) or not mot_de_passe:
+        return {"error": "Compte inconnu sur cet ordinateur."}, 404
+    changements = {"failed_logins": 0, "locked_until": None}
+    if not UserModel.check_password(compte, mot_de_passe):
+        changements["password"] = UserModel.hash_password(mot_de_passe)
+    db.tables.users.update_one({"_id": compte["_id"]}, {"$set": changements})
+    return {"ok": True}, 200
+
+
 # ---------------------------------------------------------------- liaison
 def _cle_nom(valeur):
     return " ".join(str(valeur or "").split()).casefold()

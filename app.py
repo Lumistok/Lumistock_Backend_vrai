@@ -64,6 +64,8 @@ ROUTES_CAISSIER = (
     "/recherche",
     # État public de la plateforme (maintenance, annonce) : lu par toute session.
     "/platform/",
+    # Lumistok Desktop : version de son mot de passe, pour ses connexions sans internet.
+    "/sync/compte",
 )
 
 

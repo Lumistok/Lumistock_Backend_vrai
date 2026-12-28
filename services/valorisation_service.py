@@ -244,6 +244,40 @@ def restituer(produit_id, lots_consommes, quantite=None, origine="annulation"):
     return restants
 
 
+def fusionner_lots(serveur, appareil, base, methode):
+    """Lots après des ventes faites des deux côtés pendant une coupure.
+
+    Chaque lot du serveur bouge de ce que l'ordinateur en a pris ou ajouté
+    depuis ``base`` (les lots de la dernière synchronisation). Si les deux côtés
+    ont vendu le même lot au-delà de ce qu'il restait, la différence sort des
+    lots suivants, dans l'ordre de la méthode du magasin.
+    """
+    avant = {lot["id"]: lot["quantite_restante"] for lot in base}
+    recus = {lot["id"]: lot for lot in appareil}
+    connus = {lot["id"] for lot in serveur}
+    lots, manque = [], 0.0
+    for lot in serveur + [lot for lot in appareil if lot["id"] not in connus and lot["id"] not in avant]:
+        lot = dict(lot)
+        if lot["id"] in connus and lot["id"] in avant:
+            recu = recus.get(lot["id"], {}).get("quantite_restante", 0.0)
+            reste = round(lot["quantite_restante"] + recu - avant[lot["id"]], 6)
+            manque += max(0.0, -reste)
+            lot["quantite_restante"] = max(0.0, reste)
+        lots.append(lot)
+    for lot in sorted(lots, key=lambda lot: _date(lot["date"]), reverse=(methode == "LIFO")):
+        part = min(manque, lot["quantite_restante"])
+        lot["quantite_restante"] = round(lot["quantite_restante"] - part, 6)
+        manque = round(manque - part, 6)
+    return lots
+
+
+def cout_des_lots(lots):
+    """Coût d'achat de l'article d'après ses lots, ou None s'il n'en reste pas."""
+    if sum(lot["quantite_restante"] for lot in lots) <= _EPS:
+        return None
+    return round(_cout_moyen(lots), 4)
+
+
 def cout_modifiable(lots):
     """Le coût se corrige à la main seulement tant que l'article n'a reçu
     qu'un seul lot d'achat (erreur de saisie à la création). Ensuite il est

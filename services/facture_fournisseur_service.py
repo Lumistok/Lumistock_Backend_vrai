@@ -44,6 +44,10 @@ def _net(facture):
     return round(_num(facture.get("montant_ttc")) - sum(_num(a.get("montant_ttc")) for a in facture.get("avoirs") or []), 2)
 
 
+def statut_facture(facture):
+    return _statut(_net(facture), _num(facture.get("montant_paye")))
+
+
 def get_for_magasin(facture_id, magasin_id):
     if not ObjectId.is_valid(str(facture_id)):
         return None

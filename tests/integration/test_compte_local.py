@@ -214,3 +214,24 @@ def test_les_donnees_locales_rejoignent_le_magasin_en_ligne(poste, serveur):
         for table in tables.values():
             for ligne in connexion.execute(table.select()).mappings():
                 assert not any(identifiant in str(dict(ligne)) for identifiant in locaux), table.name
+
+
+def test_mot_de_passe_garde_pour_les_connexions_sans_internet(poste):
+    """Le serveur n'envoie pas les mots de passe : la passerelle enregistre celui qu'il vient d'accepter."""
+    client, cle = poste.test_client(), {"X-Lumistok-Cle": poste.config["SECRET_KEY"]}
+    with poste.app_context():
+        qui = str(db.tables.users.insert_one({
+            "name": "Awa", "first_name": "", "email": "awa@boutique.test", "role": "admin", "is_active": True, "password": None,
+            "magasin_id": db.tables.magasin.find_one({})["_id"], "token_version": 3, "created_at": datetime.utcnow()}).inserted_id)
+    assert _connexion(client, "awa@boutique.test", "MotDePasse2026")[0].status_code == 401
+    corps = {"user_id": qui, "mot_de_passe": "MotDePasse2026"}
+    assert client.put("/local/mot-de-passe", json=corps).status_code == 403
+    assert client.put("/local/mot-de-passe", json=corps, headers={"X-Lumistok-Cle": "autre"}).status_code == 403
+    for faux in ({**corps, "user_id": str(ObjectId())}, {**corps, "user_id": None}, {**corps, "mot_de_passe": ""}):
+        assert client.put("/local/mot-de-passe", json=faux, headers=cle).status_code == 404
+    assert client.put("/local/mot-de-passe", json=corps, headers=cle).status_code == 200
+    reponse, entetes = _connexion(client, "awa@boutique.test", "MotDePasse2026")
+    assert reponse.status_code == 200
+    # Enregistré de nouveau à la connexion suivante : la session ouverte continue.
+    assert client.put("/local/mot-de-passe", json=corps, headers=cle).status_code == 200
+    assert client.get("/produits", headers=entetes).status_code == 200
