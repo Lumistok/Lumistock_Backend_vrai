@@ -668,12 +668,14 @@ def push():
                 refusees.append({"table": entree.get("table"), "id": identifiant, "reason": "conflit_unicite"})
             except (ValueError, TypeError, KeyError) as erreur:
                 point.rollback()
-                refusees.append({"table": entree.get("table"), "id": identifiant, "reason": f"ligne_invalide: {erreur}"})
+                refusees.append({"table": entree.get("table"), "id": identifiant, "reason": "ligne_invalide"})
+                current_app.logger.warning("sync : ligne illisible (%s), magasin %s", type(erreur).__name__, magasin_id)
     return jsonify({"applied": appliquees, "rejected": refusees, "server_time": _date_texte(datetime.utcnow())}), 200
 
 
 # Nom donné par utils/uploads.save_image : unique, donc une image ne change jamais.
-_NOM_IMAGE = re.compile(r"[0-9a-f]{32}\.(png|jpg|gif|webp)")
+_NOM_IMAGE = re.compile(r"([0-9a-f]{32})\.(png|jpg|gif|webp)")
+_EXTENSIONS = {"png": ".png", "jpg": ".jpg", "gif": ".gif", "webp": ".webp"}
 
 
 @sync_bp.route("/images/<nom>", methods=["PUT"])
@@ -682,10 +684,12 @@ def recevoir_image(nom):
     from utils.uploads import format_image
 
     _magasin_appelant()
-    if not _NOM_IMAGE.fullmatch(nom):
+    lu = _NOM_IMAGE.fullmatch(nom)
+    if not lu:
         raise _Refus("Nom d'image invalide.", 400)
     dossier = current_app.config["UPLOAD_FOLDER"]
-    chemin = os.path.join(dossier, nom)
+    # Nom de fichier reconstruit : rien de ce qui est reçu n'entre tel quel dans le chemin.
+    chemin = os.path.join(dossier, f"{int(lu[1], 16):032x}{_EXTENSIONS[lu[2]]}")
     if os.path.exists(chemin):
         return jsonify({"ok": True, "deja": True}), 200
     contenu = request.get_data(cache=False)
