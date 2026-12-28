@@ -26,3 +26,4 @@
 /notifications/audio-summary
 /locations/cities/search
 /locations/neighborhoods/search
+/caisse/parametres/boutique

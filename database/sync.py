@@ -54,11 +54,17 @@ SYNC_TABLES = {
     "invoices": {"direction": PULL},
     "platform_settings": {"direction": PULL, "global": True},
     "images_staff": {"direction": PULL, "global": True},
-    # Journaux écrits sur l'ordinateur.
+    # Connexions faites sur l'ordinateur. Le journal d'audit, lui, n'est écrit que par le serveur.
     "connexions": {"direction": PUSH},
-    "audit_logs": {"direction": PUSH},
     # Suppressions définitives faites sur l'ordinateur (voir noter_suppression).
     "sync_deletions": {"direction": PUSH},
+}
+
+# Données que les écrans réservent à l'administrateur et aux managers : un
+# gérant ne les reçoit pas et ne les envoie pas.
+TABLES_RESPONSABLES = {
+    "approvisionnements", "charges", "assets", "factures_fournisseurs", "releves_bancaires", "clotures",
+    "operations_fiscales", "financements", "credit_accounts", "credit_ledger", "topups", "invoices",
 }
 
 # Champs du magasin que seul le serveur décide (licence, activation, archivage).

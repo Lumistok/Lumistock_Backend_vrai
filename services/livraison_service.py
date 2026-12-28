@@ -208,6 +208,16 @@ def creer_livraison(data, vendeur_role=None, session_caisse_id=None, caissier_id
     return {"livraison_id": livraison_id}, 201
 
 
+def _nom_article(produit_id):
+    """Nom affiché au vendeur (un identifiant ne lui dit rien)."""
+    return (ProduitModel.get_by_id(str(produit_id)) or {}).get("nom") or f"Article {produit_id}"
+
+
+def _stock_insuffisant(nom, disponible, demande, ou=""):
+    lieu = f" {ou}" if ou else ""
+    return f"Stock insuffisant pour « {nom} » : {int(disponible)} disponible(s){lieu}, {int(demande)} demandé(s)."
+
+
 # Vérifie si le livreur a assez de stock pour chaque produit demandé
 def verifier_stock_livreur(livreur_id, produits_demandes):
     """
@@ -228,9 +238,9 @@ def verifier_stock_livreur(livreur_id, produits_demandes):
     # Un même produit sur plusieurs lignes est additionné avant la comparaison.
     for pid, qte in quantites_par_produit(produits_demandes).items():
         if pid not in stock_map:
-            return False, f"Article {pid} non disponible pour ce livreur."
+            return False, f"« {_nom_article(pid)} » n'est pas disponible dans le stock de ce gérant."
         if stock_map[pid] < qte:
-            return False, f"Quantité insuffisante pour l'article {pid}."
+            return False, _stock_insuffisant(_nom_article(pid), stock_map[pid], qte)
 
     return True, None
 
@@ -245,13 +255,14 @@ def verifier_stock_magasin(magasin_id, produits_demandes):
   
     stock_dispo = ProduitModel.get_all_by_magasin(magasin_id)
     stock_map = {str(item["_id"]): item["quantite"] for item in stock_dispo}
+    noms = {str(item["_id"]): item.get("nom") for item in stock_dispo}
     
     # Un même produit sur plusieurs lignes est additionné avant la comparaison.
     for pid, qte in quantites_par_produit(produits_demandes).items():
         if pid not in stock_map:
-            return False, f"Article {pid} non disponible dans ce magasin."
-        if stock_map[pid] <qte:
-            return False, f"Quantité insuffisante pour l'article {pid}"
+            return False, f"« {_nom_article(pid)} » n'est pas disponible dans ce magasin."
+        if stock_map[pid] < qte:
+            return False, _stock_insuffisant(noms.get(pid) or _nom_article(pid), stock_map[pid], qte)
 
     return True, None
 
@@ -634,7 +645,7 @@ def _remplacer_lignes_stock(livraison, anciennes, nouvelles, depuis_magasin):
         disponible[pid] = disponible.get(pid, 0) + ligne["quantite"]
     for pid, demande in quantites_par_produit(nouvelles).items():
         if disponible.get(pid, 0) < demande:
-            return {"error": f"Quantité insuffisante pour l'article {pid} {ou}."}, 400
+            return {"error": _stock_insuffisant(_nom_article(pid), disponible.get(pid, 0), demande, ou)}, 400
 
     produits_par_id = _produits_des_lignes(list(anciennes) + list(nouvelles))
     if depuis_magasin:

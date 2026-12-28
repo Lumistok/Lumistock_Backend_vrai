@@ -208,11 +208,13 @@ def sortie(produit_id, quantite, methode):
     }
 
 
-def restituer(produit_id, lots_consommes, quantite=None, origine="annulation"):
+def restituer(produit_id, lots_consommes, quantite=None, origine="annulation", methode=None):
     """Remet en stock des unités sorties, au coût auquel elles étaient sorties.
 
     :param quantite: None = tout restituer ; sinon restitution partielle
                      (les dernières consommations sont rendues en premier).
+    :param methode: "CMUP" = restitution partielle au prorata de chaque lot
+                    consommé : les unités reviennent au coût moyen de sortie.
     :return: la liste ``lots_consommes`` restante (non restituée).
     """
     consommes = [dict(c) for c in (lots_consommes or [])]
@@ -224,12 +226,19 @@ def restituer(produit_id, lots_consommes, quantite=None, origine="annulation"):
     par_id = {lot["id"]: lot for lot in lots}
     a_rendre = sum(c["quantite"] for c in consommes) if quantite is None else float(quantite)
 
+    prorata = None
+    if methode == "CMUP" and quantite is not None:
+        total = sum(c["quantite"] for c in consommes)
+        prorata = min(a_rendre / total, 1) if total > _EPS else 0
+
     restants = []
-    for conso in reversed(consommes):
+    for rang, conso in enumerate(reversed(consommes), start=1):
         if a_rendre <= _EPS:
             restants.insert(0, conso)
             continue
         part = min(a_rendre, conso["quantite"])
+        if prorata is not None and rang < len(consommes):  # le dernier lot reçoit l'arrondi
+            part = min(part, round(conso["quantite"] * prorata, 6))
         lot = par_id.get(conso.get("lot_id"))
         if lot is not None:
             lot["quantite_restante"] = round(lot["quantite_restante"] + part, 6)
@@ -242,6 +251,40 @@ def restituer(produit_id, lots_consommes, quantite=None, origine="annulation"):
             restants.insert(0, {**conso, "quantite": round(conso["quantite"] - part, 6)})
     _enregistrer(produit_id, lots)
     return restants
+
+
+def fusionner_lots(serveur, appareil, base, methode):
+    """Lots après des ventes faites des deux côtés pendant une coupure.
+
+    Chaque lot du serveur bouge de ce que l'ordinateur en a pris ou ajouté
+    depuis ``base`` (les lots de la dernière synchronisation). Si les deux côtés
+    ont vendu le même lot au-delà de ce qu'il restait, la différence sort des
+    lots suivants, dans l'ordre de la méthode du magasin.
+    """
+    avant = {lot["id"]: lot["quantite_restante"] for lot in base}
+    recus = {lot["id"]: lot for lot in appareil}
+    connus = {lot["id"] for lot in serveur}
+    lots, manque = [], 0.0
+    for lot in serveur + [lot for lot in appareil if lot["id"] not in connus and lot["id"] not in avant]:
+        lot = dict(lot)
+        if lot["id"] in connus and lot["id"] in avant:
+            recu = recus.get(lot["id"], {}).get("quantite_restante", 0.0)
+            reste = round(lot["quantite_restante"] + recu - avant[lot["id"]], 6)
+            manque += max(0.0, -reste)
+            lot["quantite_restante"] = max(0.0, reste)
+        lots.append(lot)
+    for lot in sorted(lots, key=lambda lot: _date(lot["date"]), reverse=(methode == "LIFO")):
+        part = min(manque, lot["quantite_restante"])
+        lot["quantite_restante"] = round(lot["quantite_restante"] - part, 6)
+        manque = round(manque - part, 6)
+    return lots
+
+
+def cout_des_lots(lots):
+    """Coût d'achat de l'article d'après ses lots, ou None s'il n'en reste pas."""
+    if sum(lot["quantite_restante"] for lot in lots) <= _EPS:
+        return None
+    return round(_cout_moyen(lots), 4)
 
 
 def cout_modifiable(lots):
@@ -327,16 +370,29 @@ def annuler_lignes(lignes, origine="annulation livraison"):
 
 
 def restituer_partiel_ligne(ligne, quantite, origine="retour client"):
-    """Retour client : remet ``quantite`` unités en stock au coût de sortie."""
+    """Retour client : remet ``quantite`` unités en stock au coût de sortie.
+
+    La ligne garde le coût des unités qui restent vendues (``prix_achat``).
+
+    :return: le coût d'achat des unités revenues en stock. La comptabilité le
+             déduit du coût des ventes : stock et résultat restent d'accord.
+    """
     quantite = float(quantite or 0)
     if quantite <= 0:
-        return ligne
+        return 0.0
+    vendues = float(ligne.get("quantite", 0) or 0)
     consommes = ligne.get("lots_consommes")
     if consommes is None:
-        consommes = [{"lot_id": None, "quantite": float(ligne.get("quantite", 0) or 0),
+        consommes = [{"lot_id": None, "quantite": vendues,
                       "prix_unitaire": float(ligne.get("prix_achat", 0) or 0)}]
-    ligne["lots_consommes"] = restituer(ligne["produit_id"], consommes, quantite=quantite, origine=origine)
-    return ligne
+    restants = restituer(ligne["produit_id"], consommes, quantite=quantite, origine=origine,
+                         methode=ligne.get("methode_valorisation"))
+    cout = lambda lots: sum(c["quantite"] * c["prix_unitaire"] for c in lots)
+    ligne["lots_consommes"] = restants
+    if vendues - quantite > _EPS and restants:
+        ligne["prix_achat"] = round(cout(restants) / (vendues - quantite), 4)
+        ligne["cout_achat_total"] = round(cout(restants), 4)
+    return round(cout(consommes) - cout(restants), 4)
 
 
 def cout_courant(lots, methode, defaut=0.0):

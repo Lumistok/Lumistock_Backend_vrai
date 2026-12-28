@@ -31,10 +31,25 @@ def email():
     return jsonify(corps), statut
 
 
+def _passerelle():
+    """Appel de la passerelle seulement (clé secrète de local.env)."""
+    cle = current_app.config["SECRET_KEY"] or ""
+    return bool(cle) and hmac.compare_digest(request.headers.get("X-Lumistok-Cle", ""), cle)
+
+
+@local_bp.route("/mot-de-passe", methods=["PUT"])
+def mot_de_passe():
+    """Mot de passe que le serveur vient d'accepter : il ouvrira aussi une session hors ligne."""
+    if not _passerelle():
+        return jsonify({"error": "Interdit."}), 403
+    donnees = request.get_json(silent=True) or {}
+    corps, statut = svc.enregistrer_mot_de_passe(donnees.get("user_id"), donnees.get("mot_de_passe"))
+    return jsonify(corps), statut
+
+
 @local_bp.route("/relier", methods=["POST"])
 def relier():
-    """Appelée par la passerelle seulement (clé secrète de local.env)."""
-    if not hmac.compare_digest(request.headers.get("X-Lumistok-Cle", ""), current_app.config["SECRET_KEY"] or ""):
+    if not _passerelle():
         return jsonify({"error": "Interdit."}), 403
     corps, statut = svc.relier((request.get_json(silent=True) or {}).get("magasin_id"))
     return jsonify(corps), statut
