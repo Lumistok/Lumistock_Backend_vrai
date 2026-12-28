@@ -119,6 +119,9 @@ FIELDS = {
     # Lumistok Desktop : suppressions définitives des lignes synchronisées
     # (database/sync.py), pour les répercuter sur l'autre côté.
     "sync_deletions": "table_name row_id magasin_id",
+    # Clés des ventes déjà reçues (services/cles_ventes.py) : une vente envoyée
+    # deux fois après une coupure n'est enregistrée qu'une fois. Jamais synchronisé.
+    "cles_ventes": "magasin_id user_id vente_id empreinte",
 }
 JSON_FIELDS = set("licence mouvements_stock conditionnements produits paiements avoirs tags lignes pieces_jointes "
                   "rapproche_avec bilan compte_resultat canaux modeles options canaux_envoi client_ids jours resume codes_secours reponses "

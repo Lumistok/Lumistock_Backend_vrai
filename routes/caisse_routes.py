@@ -62,7 +62,7 @@ def _boutique_du_gerant(gerant_id):
 
 @caisse_bp.errorhandler(ErreurCaisse)
 def _erreur_caisse(erreur):
-    return jsonify({"error": erreur.message}), erreur.statut
+    return jsonify({"error": erreur.message, **erreur.details}), erreur.statut
 
 
 # --------------------------------------------------------------------------- contexte

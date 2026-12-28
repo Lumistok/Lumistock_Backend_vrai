@@ -27,6 +27,7 @@ from services.livraison_service import (
   supprimer_definitivement_livraison_service
 )
 
+from services.cles_ventes import enregistrer_une_fois
 from services.retour_service import (
   creer_retour_livraison
 )
@@ -244,7 +245,8 @@ def create_livraison():
     if erreur:
         return erreur
 
-    result, status_code = creer_livraison(data)
+    result, status_code = enregistrer_une_fois(
+        data, data["livreur_id"], data["magasin_id"], lambda: creer_livraison(data))
     return jsonify(result), status_code
 
   
@@ -374,7 +376,8 @@ def create_livraison_by_manager():
     erreur = _verifier_contenu(data, data["magasin_id"])
     if erreur:
         return erreur
-    result, status_code = creer_livraison_by_manager(data)
+    result, status_code = enregistrer_une_fois(
+        data, data["manager_id"], data["magasin_id"], lambda: creer_livraison_by_manager(data))
     return jsonify(result), status_code
 
 
