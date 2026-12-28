@@ -205,6 +205,9 @@ def test_stock_insuffisant(client, app, m):
     ouvrir(client, m)
     r = vendre(client, m, [{"produit_id": pid, "quantite": 4}])
     assert r.status_code in (400, 409)
+    # Le vendeur lit le nom de l'article et le stock restant, pas un identifiant.
+    erreur = r.get_json()["error"]
+    assert "Riz" in erreur and "3 disponible" in erreur and pid not in erreur
     assert stock(app, pid) == 3
 
 

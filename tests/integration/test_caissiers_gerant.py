@@ -142,6 +142,7 @@ def test_stock_de_la_boutique_insuffisant(client, app, magasins):
     _ouvrir(client, cid)
     r = _vendre(client, cid, pid, quantite=3)  # le magasin en a 18, la boutique 2
     assert r.status_code in (400, 409), r.get_json()
+    assert "2 disponible" in r.get_json()["error"] and pid not in r.get_json()["error"]
     assert _stock_gerant(app, a, pid) == 2 and _stock_magasin(app, pid) == 18
 
 

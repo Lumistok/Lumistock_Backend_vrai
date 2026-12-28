@@ -299,3 +299,28 @@ def test_cout_affiche_selon_la_methode(client, magasin, methode, apres_reappro, 
         vendre(15)                        # il reste 5 à 2500 et 5 à 2000
         vendre(5)                         # le dernier lot à 2500 est épuisé
         assert affiche()[0] == 2000       # le coût redevient celui du 1er lot
+
+
+@pytest.mark.parametrize("methode, stock_apres_retour", [
+    ("CMUP", 10 * 150.0),               # 2 unités reviennent au coût moyen de 150
+    ("FIFO", 8 * 200.0 + 2 * 200.0),    # les 2 dernières sorties (à 200) reviennent
+    ("LIFO", 8 * 100.0 + 2 * 100.0),    # les 2 dernières sorties (à 100) reviennent
+])
+def test_retour_partiel_stock_et_comptabilite_d_accord(client, magasin, methode, stock_apres_retour):
+    """Achats − coût des ventes nettes = stock restant, quelle que soit la méthode."""
+    produit_id = _preparer_stock(client, magasin)  # 3 000 d'achats
+    _choisir(client, magasin, methode)
+    livraison_id, _ = _vendre_par_gerant(client, magasin, produit_id, 12)
+    for _ in range(2):  # deux retours successifs d'une unité
+        r = client.post("/livraisons/retour", json={
+            "livraison_id": livraison_id, "produits": [{"produit_id": produit_id, "quantite": 1}],
+        }, headers=_h(magasin, "admin"))
+        assert r.status_code == 201, r.get_json()
+    etat = _valorisation(client, magasin, produit_id)
+    assert etat["quantite_valorisee"] == pytest.approx(10)
+    assert etat["valeur_stock"] == pytest.approx(stock_apres_retour, abs=0.05)
+    jour = datetime.now().strftime("%Y-%m-%d")
+    lignes = {l["cle"]: l["montant"] for l in client.get(
+        f"/compta/synthese?debut={jour}&fin={jour}", headers=_h(magasin, "admin")).get_json()["compte_resultat"]}
+    assert lignes["ca"] == pytest.approx(10 * 300)
+    assert lignes["cout"] == pytest.approx(3000 - stock_apres_retour, abs=0.05)
